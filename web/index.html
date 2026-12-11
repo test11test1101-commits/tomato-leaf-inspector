@@ -471,6 +471,62 @@
     .error-box.active {
       display: block;
     }
+
+    /* Live Camera Modal */
+    .camera-modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 25, 19, 0.78);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .camera-modal.active {
+      display: flex;
+    }
+
+    .camera-box {
+      background: var(--card-bg);
+      border-radius: 22px;
+      max-width: 540px;
+      width: 100%;
+      overflow: hidden;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      border: 1px solid var(--border);
+    }
+
+    .camera-header {
+      padding: 14px 18px;
+      background: var(--leaf-tint);
+      color: var(--leaf-dark);
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .camera-video-wrap {
+      background: #000;
+      position: relative;
+    }
+
+    .camera-video-wrap video {
+      width: 100%;
+      max-height: 60vh;
+      display: block;
+      object-fit: cover;
+    }
+
+    .camera-actions {
+      padding: 14px 18px;
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      background: #fff;
+    }
   </style>
 </head>
 <body>
@@ -658,6 +714,23 @@
     </section>
   </div>
 
+  <div class="camera-modal" id="cameraModal">
+    <div class="camera-box">
+      <div class="camera-header">
+        <span>Live Camera &mdash; Aim at Tomato Leaf</span>
+        <button type="button" id="closeCameraBtn" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--leaf-dark);">&times;</button>
+      </div>
+      <div class="camera-video-wrap">
+        <video id="cameraVideo" autoplay playsinline></video>
+      </div>
+      <div class="camera-actions">
+        <button type="button" class="btn" id="cancelCameraBtn" style="background:#e5ebe7;color:var(--text-main);">Cancel</button>
+        <button type="button" class="btn btn-tomato" id="snapPhotoBtn">Capture &amp; Analyze</button>
+      </div>
+    </div>
+  </div>
+  <canvas id="cameraCanvas" hidden></canvas>
+
   <script>
     const dropzone = document.getElementById("dropzone");
     const cameraBtn = document.getElementById("cameraBtn");
@@ -689,8 +762,56 @@
       sensitivityValue.textContent = `${label} (${val.toFixed(1)})`;
     });
 
-    cameraBtn.addEventListener("click", (e) => {
+    const cameraModal = document.getElementById("cameraModal");
+    const cameraVideo = document.getElementById("cameraVideo");
+    const cameraCanvas = document.getElementById("cameraCanvas");
+    const closeCameraBtn = document.getElementById("closeCameraBtn");
+    const cancelCameraBtn = document.getElementById("cancelCameraBtn");
+    const snapPhotoBtn = document.getElementById("snapPhotoBtn");
+    let cameraStream = null;
+
+    function stopCamera() {
+      if (cameraStream) {
+        cameraStream.getTracks().forEach((t) => t.stop());
+        cameraStream = null;
+      }
+      cameraVideo.srcObject = null;
+      cameraModal.classList.remove("active");
+    }
+
+    closeCameraBtn.addEventListener("click", stopCamera);
+    cancelCameraBtn.addEventListener("click", stopCamera);
+
+    snapPhotoBtn.addEventListener("click", () => {
+      if (!cameraVideo.videoWidth) return;
+      cameraCanvas.width = cameraVideo.videoWidth;
+      cameraCanvas.height = cameraVideo.videoHeight;
+      const ctx = cameraCanvas.getContext("2d");
+      ctx.drawImage(cameraVideo, 0, 0);
+      cameraCanvas.toBlob((blob) => {
+        stopCamera();
+        if (blob) {
+          const file = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
+          handleFile(file);
+        }
+      }, "image/jpeg", 0.92);
+    });
+
+    cameraBtn.addEventListener("click", async (e) => {
       e.stopPropagation();
+      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" } },
+            audio: false,
+          });
+          cameraVideo.srcObject = cameraStream;
+          cameraModal.classList.add("active");
+          return;
+        } catch (_) {
+          // Fall back to native file/camera input if permission denied or no camera
+        }
+      }
       cameraInput.click();
     });
 
