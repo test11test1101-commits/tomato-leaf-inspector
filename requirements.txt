@@ -1,0 +1,8 @@
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+pymysql>=1.1.0
+# Optional AI segmentation (requires >512MB RAM on Render; uncomment on paid/1GB+ plans):
+# rembg>=2.0.50
+# onnxruntime>=1.17.0
+# pillow>=10.0.0
+
