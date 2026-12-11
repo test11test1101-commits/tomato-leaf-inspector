@@ -96,6 +96,7 @@ def init_tidb_table() -> None:
                 CREATE TABLE IF NOT EXISTS leaf_scans (
                     id BIGINT AUTO_INCREMENT PRIMARY KEY,
                     image VARCHAR(255) NOT NULL,
+                    source VARCHAR(64) NOT NULL DEFAULT 'Upload',
                     total_leaf_pixels INT NOT NULL,
                     healthy_pixels INT NOT NULL,
                     affected_pixels INT NOT NULL,
@@ -106,9 +107,15 @@ def init_tidb_table() -> None:
                 )
                 """
             )
+            try:
+                cur.execute(
+                    "ALTER TABLE leaf_scans ADD COLUMN IF NOT EXISTS source VARCHAR(64) NOT NULL DEFAULT 'Upload'"
+                )
+            except Exception:
+                pass
 
 
-def save_result(row: list[str | int]) -> None:
+def save_result(record: dict[str, str | int]) -> None:
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -117,64 +124,125 @@ def save_result(row: list[str | int]) -> None:
                     cur.execute(
                         """
                         INSERT INTO leaf_scans (
-                            image, total_leaf_pixels, healthy_pixels,
+                            image, source, total_leaf_pixels, healthy_pixels,
                             affected_pixels, affected_percentage, severity, output_image
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                         """,
-                        tuple(row),
+                        (
+                            record["image"],
+                            record["source"],
+                            record["total_leaf_pixels"],
+                            record["healthy_pixels"],
+                            record["affected_pixels"],
+                            record["affected_percentage"],
+                            record["severity"],
+                            record["output_image"],
+                        ),
                     )
             return
         except Exception as exc:
             print(f"TiDB save failed, falling back to CSV: {exc}")
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    fieldnames = [
+        "created_at",
+        "source",
+        "image",
+        "total_leaf_pixels",
+        "healthy_pixels",
+        "affected_pixels",
+        "affected_percentage",
+        "severity",
+        "output_image",
+    ]
     write_header = not CSV_PATH.exists() or CSV_PATH.stat().st_size == 0
     with CSV_PATH.open("a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
         if write_header:
-            writer.writerow(
-                [
-                    "image",
-                    "total_leaf_pixels",
-                    "healthy_pixels",
-                    "affected_pixels",
-                    "affected_percentage",
-                    "severity",
-                    "output_image",
-                ]
-            )
-        writer.writerow(row)
+            writer.writeheader()
+        writer.writerow(record)
 
 
-def read_history() -> list[dict[str, str]]:
+def read_history(page: int = 1, per_page: int = 10) -> dict[str, object]:
+    page = max(1, page)
+    per_page = max(1, min(100, per_page))
+    offset = (page - 1) * per_page
+
     if _tidb_configured():
         try:
             init_tidb_table()
             with _get_tidb_conn() as conn:
                 with conn.cursor() as cur:
+                    cur.execute("SELECT COUNT(*) AS cnt FROM leaf_scans")
+                    total = int(cur.fetchone()["cnt"])
                     cur.execute(
                         """
-                        SELECT image, total_leaf_pixels, healthy_pixels,
+                        SELECT id, DATE_FORMAT(created_at, '%%Y-%%m-%%d %%H:%%i:%%s') AS created_at,
+                               COALESCE(source, 'Upload') AS source,
+                               image, total_leaf_pixels, healthy_pixels,
                                affected_pixels, affected_percentage, severity, output_image
                         FROM leaf_scans
                         ORDER BY id DESC
-                        LIMIT 25
-                        """
+                        LIMIT %s OFFSET %s
+                        """,
+                        (per_page, offset),
                     )
                     rows = cur.fetchall()
-            return [
-                {k: str(v) for k, v in r.items()}
+            items = [
+                {
+                    **{k: str(v) for k, v in r.items()},
+                    "original_url": f"/uploads/{r['image']}",
+                    "processed_url": f"/output/{r['output_image']}",
+                }
                 for r in rows
             ]
+            total_pages = max(1, (total + per_page - 1) // per_page)
+            return {
+                "items": items,
+                "page": page,
+                "per_page": per_page,
+                "total": total,
+                "total_pages": total_pages,
+            }
         except Exception as exc:
             print(f"TiDB read failed, falling back to CSV: {exc}")
 
     if not CSV_PATH.exists():
-        return []
+        return {"items": [], "page": 1, "per_page": per_page, "total": 0, "total_pages": 1}
+
     with CSV_PATH.open("r", newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    rows.reverse()
-    return rows
+
+    total = len(rows)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    # Assign 1-based sequential IDs before reversing
+    numbered = []
+    for idx, r in enumerate(rows, start=1):
+        numbered.append(
+            {
+                "id": str(idx),
+                "created_at": r.get("created_at") or "-",
+                "source": r.get("source") or "Upload",
+                "image": r.get("image", ""),
+                "total_leaf_pixels": r.get("total_leaf_pixels", "0"),
+                "healthy_pixels": r.get("healthy_pixels", "0"),
+                "affected_pixels": r.get("affected_pixels", "0"),
+                "affected_percentage": r.get("affected_percentage", "0"),
+                "severity": r.get("severity", "Healthy"),
+                "output_image": r.get("output_image", ""),
+                "original_url": f"/uploads/{r.get('image', '')}",
+                "processed_url": f"/output/{r.get('output_image', '')}",
+            }
+        )
+    numbered.reverse()
+    items = numbered[offset : offset + per_page]
+    return {
+        "items": items,
+        "page": page,
+        "per_page": per_page,
+        "total": total,
+        "total_pages": total_pages,
+    }
 
 
 class LeafUIHandler(BaseHTTPRequestHandler):
@@ -199,18 +267,35 @@ class LeafUIHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self) -> None:
-        path = unquote(self.path.split("?", 1)[0])
+        raw_path, _, query_str = self.path.partition("?")
+        path = unquote(raw_path)
         if path == "/" or path == "/index.html":
             self.send_file(WEB_DIR / "index.html")
             return
 
         if path == "/api/history":
-            self.send_json(HTTPStatus.OK, read_history())
+            from urllib.parse import parse_qs
+
+            qs = parse_qs(query_str)
+            try:
+                page = int(qs.get("page", ["1"])[0])
+            except ValueError:
+                page = 1
+            try:
+                per_page = int(qs.get("per_page", ["10"])[0])
+            except ValueError:
+                per_page = 10
+            self.send_json(HTTPStatus.OK, read_history(page=page, per_page=per_page))
             return
 
         if path.startswith("/output/"):
             rel_name = Path(path.removeprefix("/output/")).name
             self.send_file(OUTPUT_DIR / rel_name)
+            return
+
+        if path.startswith("/uploads/"):
+            rel_name = Path(path.removeprefix("/uploads/")).name
+            self.send_file(UPLOAD_DIR / rel_name)
             return
 
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
@@ -262,16 +347,19 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
             return
 
+        source = fields.get("source", "Upload").strip() or "Upload"
         save_result(
-            [
-                upload_path.name,
-                res.total_leaf_pixels,
-                res.healthy_pixels,
-                res.affected_pixels,
-                f"{res.affected_percentage:.2f}",
-                res.severity,
-                res.output_image_path.name,
-            ]
+            {
+                "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "source": source,
+                "image": upload_path.name,
+                "total_leaf_pixels": res.total_leaf_pixels,
+                "healthy_pixels": res.healthy_pixels,
+                "affected_pixels": res.affected_pixels,
+                "affected_percentage": f"{res.affected_percentage:.2f}",
+                "severity": res.severity,
+                "output_image": res.output_image_path.name,
+            }
         )
 
         out_b64 = base64.b64encode(res.output_image_path.read_bytes()).decode("ascii")

@@ -422,39 +422,89 @@
     .swatch-cyan { background: #00ffff; border: 1px solid #009999; }
     .swatch-red { background: #e83828; }
 
-    /* History */
-    .history-list {
-      display: grid;
-      gap: 10px;
+    /* History Table & Pagination */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
     }
 
-    .history-item {
+    .results-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+      min-width: 720px;
+    }
+
+    .results-table th {
+      text-align: left;
+      padding: 10px 12px;
+      color: var(--text-muted);
+      font-weight: 700;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 2px solid var(--border);
+      background: #f9fbf9;
+    }
+
+    .results-table td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      color: var(--text-main);
+      vertical-align: middle;
+    }
+
+    .results-table tbody tr:hover {
+      background: #f6faf7;
+    }
+
+    .img-links a {
+      color: var(--leaf-mid);
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    .img-links a:hover {
+      color: var(--tomato-red);
+      text-decoration: underline;
+    }
+
+    .pagination {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 14px;
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      background: #fcfdfc;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
       flex-wrap: wrap;
-    }
-
-    .history-meta {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .history-name {
-      font-weight: 600;
-      color: var(--leaf-dark);
-      font-size: 0.94rem;
-    }
-
-    .history-px {
-      font-size: 0.8rem;
+      font-size: 0.88rem;
       color: var(--text-muted);
+    }
+
+    .page-btns {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .page-btn {
+      padding: 7px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--leaf-dark);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .page-btn:hover:not(:disabled) {
+      background: var(--leaf-tint);
+    }
+
+    .page-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
     }
 
     .error-box {
@@ -699,17 +749,46 @@
       </div>
     </section>
 
-    <!-- Recent Scans -->
+    <!-- Saved Results -->
     <section class="card">
-      <div class="card-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"/>
-          <polyline points="12 6 12 12 16 14"/>
-        </svg>
-        Recent Analyses
+      <div class="card-title" style="justify-content:space-between;">
+        <span style="display:inline-flex;align-items:center;gap:10px;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <polyline points="12 6 12 12 16 14"/>
+          </svg>
+          Saved Results <span id="historyCount" style="font-weight:500;font-size:0.9rem;color:var(--text-muted);">(0 total)</span>
+        </span>
       </div>
-      <div class="history-list" id="historyList">
-        <p class="hint-text">No scans yet. Upload or capture a tomato leaf above.</p>
+
+      <div class="table-wrap">
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Date &amp; Time</th>
+              <th>Source</th>
+              <th>Total Leaf Px</th>
+              <th>Affected Px</th>
+              <th>Severity</th>
+              <th>Status</th>
+              <th>Images</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody">
+            <tr>
+              <td colspan="8" class="hint-text" style="text-align:center;padding:18px;">No scans yet. Upload or capture a tomato leaf above.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination" id="paginationBar" style="display:none;">
+        <span id="pageInfo">Page 1 of 1</span>
+        <div class="page-btns">
+          <button type="button" class="page-btn" id="prevPageBtn">Prev</button>
+          <button type="button" class="page-btn" id="nextPageBtn">Next</button>
+        </div>
       </div>
     </section>
   </div>
@@ -754,7 +833,14 @@
     const barHealthyLabel = document.getElementById("barHealthyLabel");
     const originalPreview = document.getElementById("originalPreview");
     const analyzedPreview = document.getElementById("analyzedPreview");
-    const historyList = document.getElementById("historyList");
+    const historyBody = document.getElementById("historyBody");
+    const historyCount = document.getElementById("historyCount");
+    const paginationBar = document.getElementById("paginationBar");
+    const pageInfo = document.getElementById("pageInfo");
+    const prevPageBtn = document.getElementById("prevPageBtn");
+    const nextPageBtn = document.getElementById("nextPageBtn");
+    let currentPage = 1;
+    const perPage = 10;
 
     sensitivityRange.addEventListener("input", () => {
       const val = Number(sensitivityRange.value);
@@ -792,7 +878,7 @@
         stopCamera();
         if (blob) {
           const file = new File([blob], `camera_${Date.now()}.jpg`, { type: "image/jpeg" });
-          handleFile(file);
+          handleFile(file, "Phone Camera");
         }
       }, "image/jpeg", 0.92);
     });
@@ -840,16 +926,16 @@
     });
 
     cameraInput.addEventListener("change", (e) => {
-      if (e.target.files.length > 0) handleFile(e.target.files[0]);
+      if (e.target.files.length > 0) handleFile(e.target.files[0], "Phone Camera");
       cameraInput.value = "";
     });
 
     galleryInput.addEventListener("change", (e) => {
-      if (e.target.files.length > 0) handleFile(e.target.files[0]);
+      if (e.target.files.length > 0) handleFile(e.target.files[0], "Upload");
       galleryInput.value = "";
     });
 
-    async function handleFile(file) {
+    async function handleFile(file, source = "Upload") {
       errorBox.classList.remove("active");
       errorBox.textContent = "";
       loading.classList.add("active");
@@ -862,6 +948,7 @@
 
       const formData = new FormData();
       formData.append("image", file);
+      formData.append("source", source);
       formData.append("ai", aiToggle.checked ? "1" : "0");
       formData.append("grabcut", grabcutToggle.checked ? "1" : "0");
       formData.append("sensitivity", sensitivityRange.value);
@@ -894,7 +981,8 @@
         resultsSection.classList.add("active");
         resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
 
-        loadHistory();
+        currentPage = 1;
+        loadHistory(1);
       } catch (err) {
         errorBox.textContent = err.message || "Could not analyze image.";
         errorBox.classList.add("active");
@@ -903,27 +991,51 @@
       }
     }
 
-    async function loadHistory() {
+    prevPageBtn.addEventListener("click", () => {
+      if (currentPage > 1) loadHistory(currentPage - 1);
+    });
+
+    nextPageBtn.addEventListener("click", () => {
+      loadHistory(currentPage + 1);
+    });
+
+    async function loadHistory(page = currentPage) {
       try {
-        const resp = await fetch("/api/history");
+        const resp = await fetch(`/api/history?page=${page}&per_page=${perPage}`);
         if (!resp.ok) return;
-        const items = await resp.json();
+        const data = await resp.json();
+        const items = data.items || [];
+        currentPage = data.page || 1;
+        const total = data.total || 0;
+        const totalPages = data.total_pages || 1;
+
+        historyCount.textContent = `(${total} total)`;
         if (!items.length) {
-          historyList.innerHTML = `<p class="hint-text">No scans yet. Upload or capture a tomato leaf above.</p>`;
+          historyBody.innerHTML = `<tr><td colspan="8" class="hint-text" style="text-align:center;padding:18px;">No scans yet. Upload or capture a tomato leaf above.</td></tr>`;
+          paginationBar.style.display = "none";
           return;
         }
-        historyList.innerHTML = items.slice(0, 10).map((item) => `
-          <div class="history-item">
-            <div class="history-meta">
-              <span class="history-name">${escapeHtml(item.image)}</span>
-              <span class="history-px">${Number(item.affected_pixels).toLocaleString()} / ${Number(item.total_leaf_pixels).toLocaleString()} px</span>
-            </div>
-            <div>
-              <strong style="color: var(--tomato-red); margin-right: 10px;">${Number(item.affected_percentage).toFixed(2)}%</strong>
-              <span class="severity-badge sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity)}</span>
-            </div>
-          </div>
+
+        historyBody.innerHTML = items.map((item) => `
+          <tr>
+            <td>${escapeHtml(item.id)}</td>
+            <td>${escapeHtml(item.created_at)}</td>
+            <td>${escapeHtml(item.source)}</td>
+            <td>${Number(item.total_leaf_pixels).toLocaleString()}</td>
+            <td>${Number(item.affected_pixels).toLocaleString()}</td>
+            <td><strong style="color:var(--tomato-red);">${Number(item.affected_percentage).toFixed(2)}%</strong></td>
+            <td><span class="severity-badge sev-${escapeHtml(item.severity)}">${escapeHtml(item.severity)}</span></td>
+            <td class="img-links">
+              <a href="${escapeHtml(item.original_url)}" target="_blank" rel="noopener">Original</a> |
+              <a href="${escapeHtml(item.processed_url)}" target="_blank" rel="noopener">Processed</a>
+            </td>
+          </tr>
         `).join("");
+
+        paginationBar.style.display = total > perPage ? "flex" : "none";
+        pageInfo.textContent = `Page ${currentPage} of ${totalPages} (showing ${items.length} of ${total})`;
+        prevPageBtn.disabled = currentPage <= 1;
+        nextPageBtn.disabled = currentPage >= totalPages;
       } catch (_) {}
     }
 
