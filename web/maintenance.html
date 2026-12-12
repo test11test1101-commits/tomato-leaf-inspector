@@ -112,6 +112,101 @@
     .btn:hover {
       background: var(--leaf-dark);
     }
+
+    .btn-row {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn-tomato {
+      background: linear-gradient(135deg, #e85d3f, var(--tomato-red));
+      color: #fff;
+    }
+
+    .btn-tomato:hover {
+      background: #c52e16;
+    }
+
+    /* Admin Modal */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 25, 19, 0.72);
+      z-index: 1000;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .modal-backdrop.active {
+      display: flex;
+    }
+
+    .modal-card {
+      background: #fff;
+      border-radius: 20px;
+      max-width: 400px;
+      width: 100%;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+      border: 1px solid var(--border);
+      text-align: left;
+    }
+
+    .modal-card h2 {
+      font-size: 1.2rem;
+      color: var(--leaf-dark);
+      margin-bottom: 6px;
+    }
+
+    .modal-card p {
+      font-size: 0.86rem;
+      margin-bottom: 16px;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--leaf-dark);
+      margin-bottom: 4px;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.94rem;
+    }
+
+    .modal-error {
+      display: none;
+      background: #fee2e2;
+      color: #991b1b;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      margin-bottom: 12px;
+    }
+
+    .modal-error.active {
+      display: block;
+    }
+
+    .modal-actions {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
   </style>
 </head>
 <body>
@@ -134,8 +229,84 @@
         We're currently performing scheduled maintenance and accuracy improvements.
         Please check back shortly.
       </p>
-      <button type="button" class="btn" onclick="location.reload()">Refresh Page</button>
+      <div class="btn-row">
+        <button type="button" class="btn" onclick="location.reload()">Refresh Page</button>
+        <button type="button" class="btn btn-tomato" id="openActivateBtn">Activate Site</button>
+      </div>
     </div>
   </main>
+
+  <div class="modal-backdrop" id="authModal">
+    <div class="modal-card">
+      <h2>Confirm Activation</h2>
+      <p>Enter admin username and password to activate the website.</p>
+      <div class="modal-error" id="authError"></div>
+      <form id="authForm">
+        <div class="field">
+          <label for="adminUser">Username</label>
+          <input type="text" id="adminUser" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="adminPass">Password</label>
+          <input type="password" id="adminPass" autocomplete="current-password" required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="cancelAuthBtn" style="background:#e5ebe7;color:var(--text-main);">Cancel</button>
+          <button type="submit" class="btn btn-tomato" id="submitAuthBtn">Confirm Activate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const authModal = document.getElementById("authModal");
+    const openActivateBtn = document.getElementById("openActivateBtn");
+    const cancelAuthBtn = document.getElementById("cancelAuthBtn");
+    const authForm = document.getElementById("authForm");
+    const authError = document.getElementById("authError");
+    const adminUser = document.getElementById("adminUser");
+    const adminPass = document.getElementById("adminPass");
+    const submitAuthBtn = document.getElementById("submitAuthBtn");
+
+    openActivateBtn.addEventListener("click", () => {
+      authError.classList.remove("active");
+      adminUser.value = "";
+      adminPass.value = "";
+      authModal.classList.add("active");
+      adminUser.focus();
+    });
+
+    cancelAuthBtn.addEventListener("click", () => {
+      authModal.classList.remove("active");
+    });
+
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      authError.classList.remove("active");
+      submitAuthBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/site-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "activate",
+            username: adminUser.value,
+            password: adminPass.value,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || "Invalid credentials.");
+        }
+        window.location.href = "/";
+      } catch (err) {
+        authError.textContent = err.message;
+        authError.classList.add("active");
+      } finally {
+        submitAuthBtn.disabled = false;
+      }
+    });
+  </script>
 </body>
 </html>
+

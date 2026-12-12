@@ -13,6 +13,7 @@ import base64
 import csv
 import email.parser
 import email.policy
+import hmac
 import json
 import mimetypes
 import os
@@ -31,15 +32,82 @@ WEB_DIR = BASE_DIR / "web"
 UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "output"
 CSV_PATH = OUTPUT_DIR / "results.csv"
+STATE_PATH = OUTPUT_DIR / "site_state.json"
+_SITE_ACTIVE_OVERRIDE: bool | None = None
 
 
-def is_maintenance_mode() -> bool:
-    return os.environ.get("MAINTENANCE_MODE", "true").strip().lower() in {
+def _default_site_active() -> bool:
+    return os.environ.get("MAINTENANCE_MODE", "true").strip().lower() not in {
         "1",
         "true",
         "yes",
         "on",
     }
+
+
+def _verify_admin(username: str, password: str) -> bool:
+    expected_user = os.environ.get("ADMIN_USER", "admin")
+    expected_pass = os.environ.get("ADMIN_PASSWORD", "tomato123")
+    return hmac.compare_digest(username, expected_user) and hmac.compare_digest(
+        password, expected_pass
+    )
+
+
+def get_site_active() -> bool:
+    global _SITE_ACTIVE_OVERRIDE
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT setting_value FROM site_settings WHERE setting_key = 'site_active'"
+                    )
+                    row = cur.fetchone()
+                    if row is not None:
+                        return row["setting_value"] == "1"
+        except Exception as exc:
+            print(f"TiDB site_active read failed: {exc}")
+
+    if _SITE_ACTIVE_OVERRIDE is not None:
+        return _SITE_ACTIVE_OVERRIDE
+
+    if STATE_PATH.exists():
+        try:
+            data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            return bool(data.get("active", _default_site_active()))
+        except Exception:
+            pass
+
+    return _default_site_active()
+
+
+def set_site_active(active: bool) -> None:
+    global _SITE_ACTIVE_OVERRIDE
+    _SITE_ACTIVE_OVERRIDE = active
+
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO site_settings (setting_key, setting_value)
+                        VALUES ('site_active', %s)
+                        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                        """,
+                        ("1" if active else "0",),
+                    )
+        except Exception as exc:
+            print(f"TiDB site_active write failed: {exc}")
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_PATH.write_text(json.dumps({"active": active}), encoding="utf-8")
+
+
+def is_maintenance_mode() -> bool:
+    return not get_site_active()
 
 
 def get_local_ip() -> str:
@@ -122,6 +190,15 @@ def init_tidb_table() -> None:
                 )
             except Exception:
                 pass
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS site_settings (
+                    setting_key VARCHAR(64) PRIMARY KEY,
+                    setting_value VARCHAR(255) NOT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                )
+                """
+            )
 
 
 def save_result(record: dict[str, str | int]) -> None:
@@ -331,14 +408,38 @@ class LeafUIHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
 
     def do_POST(self) -> None:
+        path = unquote(self.path.split("?", 1)[0])
+        if path == "/api/site-status":
+            content_length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+
+            username = str(payload.get("username", ""))
+            password = str(payload.get("password", ""))
+            action = str(payload.get("action", "")).strip().lower()
+            if action not in {"activate", "inactivate"}:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid action."})
+                return
+
+            if not _verify_admin(username, password):
+                self.send_json(HTTPStatus.UNAUTHORIZED, {"error": "Invalid username or password."})
+                return
+
+            new_active = action == "activate"
+            set_site_active(new_active)
+            self.send_json(HTTPStatus.OK, {"active": new_active})
+            return
+
         if is_maintenance_mode():
             self.send_json(
                 HTTPStatus.SERVICE_UNAVAILABLE,
                 {"error": "Site is currently under maintenance."},
             )
             return
-
-        path = unquote(self.path.split("?", 1)[0])
         if path != "/api/analyze":
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
             return

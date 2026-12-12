@@ -605,9 +605,14 @@
         </div>
       </div>
 
-      <div class="status-pill">
-        <span class="status-dot"></span>
-        OpenCV Analyzer Ready
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div class="status-pill">
+          <span class="status-dot"></span>
+          OpenCV Analyzer Ready
+        </div>
+        <button type="button" class="btn btn-tomato" id="openInactivateBtn" style="padding:8px 14px; font-size:0.85rem; border-radius:999px;">
+          Inactivate Site
+        </button>
       </div>
     </header>
 
@@ -808,6 +813,28 @@
       </div>
     </div>
   </div>
+  <div class="camera-modal" id="inactivateModal">
+    <div class="camera-box" style="max-width:400px; padding:24px;">
+      <h2 style="font-size:1.2rem; color:var(--leaf-dark); margin-bottom:6px;">Inactivate Site</h2>
+      <p style="font-size:0.86rem; color:var(--text-muted); margin-bottom:14px;">Enter admin username and password to put the site under maintenance.</p>
+      <div class="error-box" id="inactivateError" style="margin-top:0; margin-bottom:12px;"></div>
+      <form id="inactivateForm">
+        <div style="margin-bottom:12px;">
+          <label for="inactUser" style="display:block; font-size:0.84rem; font-weight:600; color:var(--leaf-dark); margin-bottom:4px;">Username</label>
+          <input type="text" id="inactUser" autocomplete="username" required style="width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:0.94rem;" />
+        </div>
+        <div style="margin-bottom:14px;">
+          <label for="inactPass" style="display:block; font-size:0.84rem; font-weight:600; color:var(--leaf-dark); margin-bottom:4px;">Password</label>
+          <input type="password" id="inactPass" autocomplete="current-password" required style="width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:10px; font-size:0.94rem;" />
+        </div>
+        <div style="display:flex; gap:10px; justify-content:flex-end;">
+          <button type="button" class="btn" id="cancelInactivateBtn" style="background:#e5ebe7; color:var(--text-main);">Cancel</button>
+          <button type="submit" class="btn btn-tomato" id="submitInactivateBtn">Confirm Inactivate</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <canvas id="cameraCanvas" hidden></canvas>
 
   <script>
@@ -839,6 +866,53 @@
     const pageInfo = document.getElementById("pageInfo");
     const prevPageBtn = document.getElementById("prevPageBtn");
     const nextPageBtn = document.getElementById("nextPageBtn");
+    const openInactivateBtn = document.getElementById("openInactivateBtn");
+    const inactivateModal = document.getElementById("inactivateModal");
+    const cancelInactivateBtn = document.getElementById("cancelInactivateBtn");
+    const inactivateForm = document.getElementById("inactivateForm");
+    const inactivateError = document.getElementById("inactivateError");
+    const inactUser = document.getElementById("inactUser");
+    const inactPass = document.getElementById("inactPass");
+    const submitInactivateBtn = document.getElementById("submitInactivateBtn");
+
+    openInactivateBtn.addEventListener("click", () => {
+      inactivateError.classList.remove("active");
+      inactUser.value = "";
+      inactPass.value = "";
+      inactivateModal.classList.add("active");
+      inactUser.focus();
+    });
+
+    cancelInactivateBtn.addEventListener("click", () => {
+      inactivateModal.classList.remove("active");
+    });
+
+    inactivateForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      inactivateError.classList.remove("active");
+      submitInactivateBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/site-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "inactivate",
+            username: inactUser.value,
+            password: inactPass.value,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          throw new Error(data.error || "Invalid credentials.");
+        }
+        window.location.href = "/";
+      } catch (err) {
+        inactivateError.textContent = err.message;
+        inactivateError.classList.add("active");
+      } finally {
+        submitInactivateBtn.disabled = false;
+      }
+    });
     let currentPage = 1;
     const perPage = 10;
 
