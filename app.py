@@ -180,16 +180,21 @@ def init_tidb_table() -> None:
                     affected_percentage DECIMAL(6, 2) NOT NULL,
                     severity VARCHAR(32) NOT NULL,
                     output_image VARCHAR(255) NOT NULL,
+                    original_blob MEDIUMBLOB NULL,
+                    processed_blob MEDIUMBLOB NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
-            try:
-                cur.execute(
-                    "ALTER TABLE leaf_scans ADD COLUMN IF NOT EXISTS source VARCHAR(64) NOT NULL DEFAULT 'Upload'"
-                )
-            except Exception:
-                pass
+            for col_sql in (
+                "ALTER TABLE leaf_scans ADD COLUMN IF NOT EXISTS source VARCHAR(64) NOT NULL DEFAULT 'Upload'",
+                "ALTER TABLE leaf_scans ADD COLUMN IF NOT EXISTS original_blob MEDIUMBLOB NULL",
+                "ALTER TABLE leaf_scans ADD COLUMN IF NOT EXISTS processed_blob MEDIUMBLOB NULL",
+            ):
+                try:
+                    cur.execute(col_sql)
+                except Exception:
+                    pass
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS site_settings (
@@ -201,7 +206,31 @@ def init_tidb_table() -> None:
             )
 
 
-def save_result(record: dict[str, str | int]) -> None:
+def _encode_for_db(file_path: Path, max_dim: int = 900) -> bytes:
+    """Compress image to JPEG bytes (max 900px) for fast TiDB BLOB storage."""
+    import cv2
+
+    img = cv2.imread(str(file_path))
+    if img is None:
+        return file_path.read_bytes()
+    h, w = img.shape[:2]
+    longest = max(h, w)
+    if longest > max_dim:
+        scale = max_dim / float(longest)
+        img = cv2.resize(
+            img,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 82])
+    return buf.tobytes() if ok else file_path.read_bytes()
+
+
+def save_result(
+    record: dict[str, str | int],
+    original_blob: bytes | None = None,
+    processed_blob: bytes | None = None,
+) -> None:
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -211,8 +240,9 @@ def save_result(record: dict[str, str | int]) -> None:
                         """
                         INSERT INTO leaf_scans (
                             image, source, total_leaf_pixels, healthy_pixels,
-                            affected_pixels, affected_percentage, severity, output_image
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                            affected_pixels, affected_percentage, severity, output_image,
+                            original_blob, processed_blob
+                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                         """,
                         (
                             record["image"],
@@ -223,6 +253,8 @@ def save_result(record: dict[str, str | int]) -> None:
                             record["affected_percentage"],
                             record["severity"],
                             record["output_image"],
+                            original_blob,
+                            processed_blob,
                         ),
                     )
             return
@@ -247,6 +279,26 @@ def save_result(record: dict[str, str | int]) -> None:
         if write_header:
             writer.writeheader()
         writer.writerow(record)
+
+
+def _fetch_blob_from_tidb(blob_col: str, match_col: str, filename: str) -> bytes | None:
+    if not _tidb_configured():
+        return None
+    if blob_col not in {"original_blob", "processed_blob"} or match_col not in {"image", "output_image"}:
+        return None
+    try:
+        with _get_tidb_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT {blob_col} AS data FROM leaf_scans WHERE {match_col} = %s ORDER BY id DESC LIMIT 1",
+                    (filename,),
+                )
+                row = cur.fetchone()
+                if row and row.get("data"):
+                    return bytes(row["data"])
+    except Exception as exc:
+        print(f"TiDB blob read failed: {exc}")
+    return None
 
 
 def read_history(page: int = 1, per_page: int = 10) -> dict[str, object]:
@@ -340,6 +392,13 @@ class LeafUIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_bytes(self, data: bytes, content_type: str) -> None:
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def send_file(self, file_path: Path) -> None:
         if not file_path.is_file():
             self.send_error(HTTPStatus.NOT_FOUND, "File not found")
@@ -397,12 +456,28 @@ class LeafUIHandler(BaseHTTPRequestHandler):
 
         if path.startswith("/output/"):
             rel_name = Path(path.removeprefix("/output/")).name
-            self.send_file(OUTPUT_DIR / rel_name)
+            local_file = OUTPUT_DIR / rel_name
+            if local_file.is_file():
+                self.send_file(local_file)
+                return
+            blob = _fetch_blob_from_tidb("processed_blob", "output_image", rel_name)
+            if blob:
+                self.send_bytes(blob, "image/jpeg")
+                return
+            self.send_error(HTTPStatus.NOT_FOUND, "Image not found (expired before DB storage).")
             return
 
         if path.startswith("/uploads/"):
             rel_name = Path(path.removeprefix("/uploads/")).name
-            self.send_file(UPLOAD_DIR / rel_name)
+            local_file = UPLOAD_DIR / rel_name
+            if local_file.is_file():
+                self.send_file(local_file)
+                return
+            blob = _fetch_blob_from_tidb("original_blob", "image", rel_name)
+            if blob:
+                self.send_bytes(blob, "image/jpeg")
+                return
+            self.send_error(HTTPStatus.NOT_FOUND, "Image not found (expired before DB storage).")
             return
 
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
@@ -486,6 +561,8 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             return
 
         source = fields.get("source", "Upload").strip() or "Upload"
+        orig_blob = _encode_for_db(upload_path) if _tidb_configured() else None
+        proc_blob = _encode_for_db(res.output_image_path) if _tidb_configured() else None
         save_result(
             {
                 "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -497,7 +574,9 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 "affected_percentage": f"{res.affected_percentage:.2f}",
                 "severity": res.severity,
                 "output_image": res.output_image_path.name,
-            }
+            },
+            original_blob=orig_blob,
+            processed_blob=proc_blob,
         )
 
         out_b64 = base64.b64encode(res.output_image_path.read_bytes()).decode("ascii")
