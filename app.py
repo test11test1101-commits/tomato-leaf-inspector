@@ -33,6 +33,15 @@ OUTPUT_DIR = BASE_DIR / "output"
 CSV_PATH = OUTPUT_DIR / "results.csv"
 
 
+def is_maintenance_mode() -> bool:
+    return os.environ.get("MAINTENANCE_MODE", "true").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def get_local_ip() -> str:
     """Detect the laptop's LAN/hotspot IP address for cellphone access."""
     try:
@@ -266,9 +275,30 @@ class LeafUIHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_maintenance(self) -> None:
+        maint_file = WEB_DIR / "maintenance.html"
+        data = maint_file.read_bytes()
+        self.send_response(HTTPStatus.SERVICE_UNAVAILABLE)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Retry-After", "3600")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self) -> None:
         raw_path, _, query_str = self.path.partition("?")
         path = unquote(raw_path)
+
+        if is_maintenance_mode():
+            if path.startswith("/api/"):
+                self.send_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {"error": "Site is currently under maintenance."},
+                )
+            else:
+                self.send_maintenance()
+            return
+
         if path == "/" or path == "/index.html":
             self.send_file(WEB_DIR / "index.html")
             return
@@ -301,6 +331,13 @@ class LeafUIHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND, "Not found")
 
     def do_POST(self) -> None:
+        if is_maintenance_mode():
+            self.send_json(
+                HTTPStatus.SERVICE_UNAVAILABLE,
+                {"error": "Site is currently under maintenance."},
+            )
+            return
+
         path = unquote(self.path.split("?", 1)[0])
         if path != "/api/analyze":
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")

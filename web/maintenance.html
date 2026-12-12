@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tomato Leaf Inspector — Under Maintenance</title>
+  <style>
+    :root {
+      --leaf-dark: #1b4332;
+      --leaf-mid: #2d6a4f;
+      --leaf-tint: #e9f5ee;
+      --tomato-red: #d9381e;
+      --cream-bg: #faf7f2;
+      --card-bg: #ffffff;
+      --text-main: #1f2923;
+      --text-muted: #5c6b62;
+      --border: #dfe8e2;
+      --shadow: 0 12px 34px rgba(27, 67, 50, 0.09);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--cream-bg);
+      background-image:
+        radial-gradient(circle at 12% 16%, rgba(82, 183, 136, 0.16) 0%, transparent 34%),
+        radial-gradient(circle at 88% 84%, rgba(217, 56, 30, 0.12) 0%, transparent 36%);
+      color: var(--text-main);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .vine-bar {
+      height: 8px;
+      background: linear-gradient(90deg, var(--leaf-dark), var(--leaf-mid), var(--tomato-red), var(--leaf-mid));
+    }
+
+    main {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      padding: 24px 16px;
+    }
+
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 36px 28px;
+      max-width: 520px;
+      width: 100%;
+      text-align: center;
+      box-shadow: var(--shadow);
+    }
+
+    .logo-badge {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 18px;
+      border-radius: 22px;
+      background: linear-gradient(135deg, var(--leaf-tint), #fff);
+      border: 2px solid var(--border);
+      display: grid;
+      place-items: center;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: #fdece8;
+      color: var(--tomato-red);
+      font-size: 0.82rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      font-size: 1.65rem;
+      color: var(--leaf-dark);
+      margin-bottom: 10px;
+    }
+
+    p {
+      color: var(--text-muted);
+      font-size: 0.96rem;
+      line-height: 1.6;
+      margin-bottom: 22px;
+    }
+
+    .btn {
+      display: inline-block;
+      padding: 11px 22px;
+      border-radius: 12px;
+      background: var(--leaf-mid);
+      color: #fff;
+      font-weight: 600;
+      font-size: 0.92rem;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      background: var(--leaf-dark);
+    }
+  </style>
+</head>
+<body>
+  <div class="vine-bar"></div>
+  <main>
+    <div class="card">
+      <div class="logo-badge" aria-hidden="true">
+        <svg width="44" height="44" viewBox="0 0 64 64" fill="none">
+          <path d="M32 18C26 10 15 10 12 16C18 18 23 19 28 21" fill="#2d6a4f"/>
+          <path d="M32 18C38 9 49 9 52 15C46 17 41 19 36 21" fill="#40916c"/>
+          <path d="M32 20V8" stroke="#1b4332" stroke-width="3" stroke-linecap="round"/>
+          <ellipse cx="32" cy="39" rx="20" ry="17" fill="#d9381e"/>
+          <ellipse cx="25" cy="34" rx="6" ry="4" transform="rotate(-25 25 34)" fill="#ff8a73" opacity="0.55"/>
+          <path d="M32 20L26 26L30 24L32 29L34 24L38 26L32 20Z" fill="#1b4332"/>
+        </svg>
+      </div>
+      <div class="pill">Under Maintenance</div>
+      <h1>Tomato Leaf Inspector is Updating</h1>
+      <p>
+        We're currently performing scheduled maintenance and accuracy improvements.
+        Please check back shortly.
+      </p>
+      <button type="button" class="btn" onclick="location.reload()">Refresh Page</button>
+    </div>
+  </main>
+</body>
+</html>
