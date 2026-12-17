@@ -95,11 +95,11 @@ bool initCamera() {
     return false;
   }
 
-  // Tune OV2640 sensor: fix upside-down orientation + reduce lines/noise
+  // Tune OV2640 sensor: reduce horizontal lines/noise (180-deg flip handled in web UI)
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
-    s->set_vflip(s, 1);      // Flip vertically (fix upside-down image)
-    s->set_hmirror(s, 1);    // Mirror horizontally (180-deg rotation)
+    s->set_vflip(s, 0);
+    s->set_hmirror(s, 0);
     s->set_brightness(s, 0);
     s->set_contrast(s, 1);
     s->set_saturation(s, 1);

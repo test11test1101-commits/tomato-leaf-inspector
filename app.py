@@ -36,6 +36,7 @@ STATE_PATH = OUTPUT_DIR / "site_state.json"
 LED_STATE_PATH = OUTPUT_DIR / "led_state.json"
 _SITE_ACTIVE_OVERRIDE: bool | None = None
 _ESP32_LED_OVERRIDE: bool | None = None
+_ESP32_FLIP_OVERRIDE: bool | None = None
 
 
 def _default_site_active() -> bool:
@@ -161,6 +162,46 @@ def set_esp32_led(led_on: bool) -> None:
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     LED_STATE_PATH.write_text(json.dumps({"led": led_on}), encoding="utf-8")
+
+
+def get_esp32_flip() -> bool:
+    global _ESP32_FLIP_OVERRIDE
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT setting_value FROM site_settings WHERE setting_key = 'esp32_flip'"
+                    )
+                    row = cur.fetchone()
+                    if row is not None:
+                        return row["setting_value"] == "1"
+        except Exception as exc:
+            print(f"TiDB esp32_flip read failed: {exc}")
+    if _ESP32_FLIP_OVERRIDE is not None:
+        return _ESP32_FLIP_OVERRIDE
+    return True
+
+
+def set_esp32_flip(flip: bool) -> None:
+    global _ESP32_FLIP_OVERRIDE
+    _ESP32_FLIP_OVERRIDE = flip
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO site_settings (setting_key, setting_value)
+                        VALUES ('esp32_flip', %s)
+                        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                        """,
+                        ("1" if flip else "0",),
+                    )
+        except Exception as exc:
+            print(f"TiDB esp32_flip write failed: {exc}")
 
 
 def get_local_ip() -> str:
@@ -514,7 +555,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/esp32-led":
-            self.send_json(HTTPStatus.OK, {"led": get_esp32_led()})
+            self.send_json(HTTPStatus.OK, {"led": get_esp32_led(), "flip": get_esp32_flip()})
             return
 
         if path.startswith("/output/"):
@@ -587,9 +628,11 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
                 return
-            led_on = bool(payload.get("led", False))
-            set_esp32_led(led_on)
-            self.send_json(HTTPStatus.OK, {"led": led_on})
+            if "led" in payload:
+                set_esp32_led(bool(payload["led"]))
+            if "flip" in payload:
+                set_esp32_flip(bool(payload["flip"]))
+            self.send_json(HTTPStatus.OK, {"led": get_esp32_led(), "flip": get_esp32_flip()})
             return
 
         if path == "/api/esp32-upload":
@@ -613,6 +656,14 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             saved_name = f"esp32cam_{int(time.time())}.jpg"
             upload_path = UPLOAD_DIR / saved_name
             upload_path.write_bytes(img_bytes)
+
+            if get_esp32_flip():
+                import cv2
+
+                img_cv = cv2.imread(str(upload_path))
+                if img_cv is not None:
+                    img_cv = cv2.rotate(img_cv, cv2.ROTATE_180)
+                    cv2.imwrite(str(upload_path), img_cv)
 
             try:
                 res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)

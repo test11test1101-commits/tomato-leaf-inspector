@@ -714,6 +714,12 @@
           <button type="button" class="btn btn-leaf" id="fetchLatestEspBtn">Load Latest ESP32-CAM Scan</button>
           <button type="button" class="btn" id="espLedBtn" style="background:#374151; color:#fff;">LED Light: OFF</button>
         </div>
+        <div style="margin-top:12px;">
+          <label class="toggle-label" style="justify-content:center;">
+            <input type="checkbox" id="espFlipToggle" checked />
+            <span>Flip 180&deg; (fix upside-down camera)</span>
+          </label>
+        </div>
         <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
       </div>
     </section>
@@ -935,6 +941,7 @@
     const espModalBadge = document.getElementById("espModalBadge");
     const espLedBtn = document.getElementById("espLedBtn");
     const espModalLedBtn = document.getElementById("espModalLedBtn");
+    const espFlipToggle = document.getElementById("espFlipToggle");
     let espLedOn = false;
     let espTimer = null;
     let espModalTimer = null;
@@ -956,9 +963,22 @@
         if (!resp.ok) return;
         const data = await resp.json();
         espLedOn = Boolean(data.led);
+        if (typeof data.flip === "boolean") {
+          espFlipToggle.checked = data.flip;
+        }
         renderLedButtons();
       } catch (_) {}
     }
+
+    espFlipToggle.addEventListener("change", async () => {
+      try {
+        await fetch("/api/esp32-led", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ flip: espFlipToggle.checked }),
+        });
+      } catch (_) {}
+    });
 
     async function toggleEspLed() {
       const nextState = !espLedOn;
