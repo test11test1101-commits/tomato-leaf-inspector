@@ -75,17 +75,17 @@ bool initCamera() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 20000000;
+  config.xclk_freq_hz = 10000000;  // 10 MHz reduces horizontal interference lines
   config.pixel_format = PIXFORMAT_JPEG;
   config.fb_count = 1;
 
   if (psramFound()) {
     config.frame_size = FRAMESIZE_SVGA;  // 800x600
-    config.jpeg_quality = 14;
+    config.jpeg_quality = 10;            // Lower number = clearer JPEG
     config.fb_location = CAMERA_FB_IN_PSRAM;
   } else {
     config.frame_size = FRAMESIZE_VGA;   // 640x480
-    config.jpeg_quality = 16;
+    config.jpeg_quality = 12;
     config.fb_location = CAMERA_FB_IN_DRAM;
   }
 
@@ -95,10 +95,12 @@ bool initCamera() {
     return false;
   }
 
-  // Tune OV2640 sensor for brighter, true-color indoor/outdoor leaf photos
+  // Tune OV2640 sensor: fix upside-down orientation + reduce lines/noise
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
-    s->set_brightness(s, 1);
+    s->set_vflip(s, 1);      // Flip vertically (fix upside-down image)
+    s->set_hmirror(s, 1);    // Mirror horizontally (180-deg rotation)
+    s->set_brightness(s, 0);
     s->set_contrast(s, 1);
     s->set_saturation(s, 1);
     s->set_whitebal(s, 1);
@@ -106,9 +108,11 @@ bool initCamera() {
     s->set_wb_mode(s, 0);
     s->set_exposure_ctrl(s, 1);
     s->set_aec2(s, 1);
-    s->set_ae_level(s, 1);
+    s->set_ae_level(s, 0);
     s->set_gain_ctrl(s, 1);
-    s->set_gainceiling(s, (gainceiling_t)6);
+    s->set_gainceiling(s, (gainceiling_t)1);  // Limit ISO gain to reduce horizontal noise
+    s->set_bpc(s, 1);
+    s->set_wpc(s, 1);
   }
 
   // Warm-up frames so auto-exposure and white balance stabilize
