@@ -95,9 +95,28 @@ bool initCamera() {
     return false;
   }
 
-  // Warm-up frame so exposure stabilizes
-  camera_fb_t* warmup = esp_camera_fb_get();
-  if (warmup) esp_camera_fb_return(warmup);
+  // Tune OV2640 sensor for brighter, true-color indoor/outdoor leaf photos
+  sensor_t* s = esp_camera_sensor_get();
+  if (s) {
+    s->set_brightness(s, 1);
+    s->set_contrast(s, 1);
+    s->set_saturation(s, 1);
+    s->set_whitebal(s, 1);
+    s->set_awb_gain(s, 1);
+    s->set_wb_mode(s, 0);
+    s->set_exposure_ctrl(s, 1);
+    s->set_aec2(s, 1);
+    s->set_ae_level(s, 1);
+    s->set_gain_ctrl(s, 1);
+    s->set_gainceiling(s, (gainceiling_t)6);
+  }
+
+  // Warm-up frames so auto-exposure and white balance stabilize
+  for (int i = 0; i < 4; i++) {
+    camera_fb_t* warmup = esp_camera_fb_get();
+    if (warmup) esp_camera_fb_return(warmup);
+    delay(100);
+  }
   return true;
 }
 
@@ -156,8 +175,12 @@ void captureAndSend() {
 
   if (USE_FLASH_ON_CAPTURE && !webLedOn) {
     digitalWrite(FLASH_LED_PIN, HIGH);
-    delay(200);
+    delay(250);
   }
+
+  // Flush 1 buffered frame so exposure matches current lighting
+  camera_fb_t* stale = esp_camera_fb_get();
+  if (stale) esp_camera_fb_return(stale);
 
   camera_fb_t* fb = esp_camera_fb_get();
 
