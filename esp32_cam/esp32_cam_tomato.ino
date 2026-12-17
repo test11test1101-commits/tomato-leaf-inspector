@@ -22,9 +22,11 @@ const char* WIFI_PASS = "connectko";
 // For Render (HTTPS):
 const char* SERVER_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-upload";
 const char* LED_STATUS_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-led";
+const char* PREVIEW_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-preview";
 // For local laptop testing (HTTP), replace with your laptop's hotspot IP:
 // const char* SERVER_URL = "http://192.168.43.100:9090/api/esp32-upload";
 // const char* LED_STATUS_URL = "http://192.168.43.100:9090/api/esp32-led";
+// const char* PREVIEW_URL = "http://192.168.43.100:9090/api/esp32-preview";
 
 // ===== 3. Capture & LED Settings =====
 // Connect a push button between GPIO 13 and GND (optional), or set AUTO_CAPTURE_MS > 0.
@@ -36,6 +38,7 @@ const unsigned long LED_POLL_MS = 2000;       // Poll web Capture & LED buttons 
 unsigned long lastCaptureTime = 0;
 unsigned long lastLedPollTime = 0;
 bool webLedOn = false;
+bool previewActive = false;
 
 // AI-Thinker ESP32-CAM Pinout
 #define PWDN_GPIO_NUM     32
@@ -136,6 +139,62 @@ void connectWiFi() {
   Serial.printf("\nConnected! IP: %s\n", WiFi.localIP().toString().c_str());
 }
 
+void postJpegToUrl(const char* url, uint8_t* buf, size_t len, int timeoutMs, bool logResult) {
+  HTTPClient http;
+  bool isHttps = String(url).startsWith("https://");
+
+  if (isHttps) {
+    WiFiClientSecure* secureClient = new WiFiClientSecure();
+    secureClient->setInsecure();
+    http.begin(*secureClient, url);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.setTimeout(timeoutMs);
+    int httpCode = http.POST(buf, len);
+    if (logResult) {
+      if (httpCode > 0) {
+        Serial.printf("Server HTTP %d: %s\n", httpCode, http.getString().c_str());
+      } else {
+        Serial.printf("Upload failed: %s\n", http.errorToString(httpCode).c_str());
+      }
+    }
+    http.end();
+    delete secureClient;
+  } else {
+    WiFiClient plainClient;
+    http.begin(plainClient, url);
+    http.addHeader("Content-Type", "image/jpeg");
+    http.setTimeout(timeoutMs);
+    int httpCode = http.POST(buf, len);
+    if (logResult) {
+      if (httpCode > 0) {
+        Serial.printf("Server HTTP %d: %s\n", httpCode, http.getString().c_str());
+      } else {
+        Serial.printf("Upload failed: %s\n", http.errorToString(httpCode).c_str());
+      }
+    }
+    http.end();
+  }
+}
+
+void sendPreviewFrame() {
+  if (WiFi.status() != WL_CONNECTED) return;
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) return;
+
+  size_t len = fb->len;
+  uint8_t* imgCopy = (uint8_t*)ps_malloc(len);
+  if (!imgCopy) imgCopy = (uint8_t*)malloc(len);
+  if (!imgCopy) {
+    esp_camera_fb_return(fb);
+    return;
+  }
+  memcpy(imgCopy, fb->buf, len);
+  esp_camera_fb_return(fb);
+
+  postJpegToUrl(PREVIEW_URL, imgCopy, len, 6000, false);
+  free(imgCopy);
+}
+
 void syncLedFromServer() {
   if (WiFi.status() != WL_CONNECTED) return;
 
@@ -170,10 +229,14 @@ void syncLedFromServer() {
       Serial.printf("LED switched %s from web UI\n", webLedOn ? "ON" : "OFF");
     }
 
+    previewActive = (body.indexOf("\"preview\": true") >= 0) || (body.indexOf("\"preview\":true") >= 0);
+
     bool shouldCapture = (body.indexOf("\"capture\": true") >= 0) || (body.indexOf("\"capture\":true") >= 0);
     if (shouldCapture) {
       Serial.println("Capture button clicked from web UI!");
       captureAndSend();
+    } else if (previewActive) {
+      sendPreviewFrame();
     }
   }
 }
@@ -216,38 +279,7 @@ void captureAndSend() {
   esp_camera_fb_return(fb);
 
   Serial.printf("Captured %u bytes (free heap: %u), uploading...\n", len, ESP.getFreeHeap());
-
-  HTTPClient http;
-  bool isHttps = String(SERVER_URL).startsWith("https://");
-
-  if (isHttps) {
-    WiFiClientSecure* secureClient = new WiFiClientSecure();
-    secureClient->setInsecure();
-    http.begin(*secureClient, SERVER_URL);
-    http.addHeader("Content-Type", "image/jpeg");
-    http.setTimeout(30000);
-    int httpCode = http.POST(imgCopy, len);
-    if (httpCode > 0) {
-      Serial.printf("Server HTTP %d: %s\n", httpCode, http.getString().c_str());
-    } else {
-      Serial.printf("Upload failed: %s\n", http.errorToString(httpCode).c_str());
-    }
-    http.end();
-    delete secureClient;
-  } else {
-    WiFiClient plainClient;
-    http.begin(plainClient, SERVER_URL);
-    http.addHeader("Content-Type", "image/jpeg");
-    http.setTimeout(20000);
-    int httpCode = http.POST(imgCopy, len);
-    if (httpCode > 0) {
-      Serial.printf("Server HTTP %d: %s\n", httpCode, http.getString().c_str());
-    } else {
-      Serial.printf("Upload failed: %s\n", http.errorToString(httpCode).c_str());
-    }
-    http.end();
-  }
-
+  postJpegToUrl(SERVER_URL, imgCopy, len, 30000, true);
   free(imgCopy);
 }
 

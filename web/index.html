@@ -710,8 +710,7 @@
           and appear below.
         </p>
         <div class="btn-row">
-          <button type="button" class="btn btn-tomato" id="espCaptureBtn">Capture Photo (ESP32-CAM)</button>
-          <button type="button" class="btn btn-leaf" id="openEspPreviewBtn">Open Preview Popup</button>
+          <button type="button" class="btn btn-tomato" id="openEspPreviewBtn">Open Live View &amp; Capture</button>
           <button type="button" class="btn" id="espLedBtn" style="background:#374151; color:#fff;">LED Light: OFF</button>
         </div>
         <div style="margin-top:12px;">
@@ -888,7 +887,7 @@
       <div class="camera-actions">
         <button type="button" class="btn" id="espModalLedBtn" style="background:#374151;color:#fff;margin-right:auto;">LED Light: OFF</button>
         <button type="button" class="btn" id="closeEspModalBtn" style="background:#e5ebe7;color:var(--text-main);">Close</button>
-        <button type="button" class="btn btn-tomato" id="espModalCaptureBtn">Capture Photo</button>
+        <button type="button" class="btn btn-tomato" id="espModalCaptureBtn">Capture &amp; Analyze</button>
       </div>
     </div>
   </div>
@@ -930,7 +929,6 @@
     const cpPanel = document.getElementById("cpPanel");
     const esp32Panel = document.getElementById("esp32Panel");
     const espStatusMsg = document.getElementById("espStatusMsg");
-    const espCaptureBtn = document.getElementById("espCaptureBtn");
     const openEspPreviewBtn = document.getElementById("openEspPreviewBtn");
     const espPreviewModal = document.getElementById("espPreviewModal");
     const closeEspPreviewBtn = document.getElementById("closeEspPreviewBtn");
@@ -1010,16 +1008,37 @@
         espModalTimer = null;
       }
       espPreviewModal.classList.remove("active");
+      fetch("/api/esp32-led", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preview: false }),
+      }).catch(() => {});
+    }
+
+    function refreshEspLiveFrame() {
+      fetch("/api/esp32-led", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preview: true }),
+      }).catch(() => {});
+
+      const probe = new Image();
+      probe.onload = () => {
+        espPreviewImg.src = probe.src;
+        if (!espModalCaptureBtn.disabled) {
+          espModalMeta.textContent = "Live View active — aim at tomato leaf, then click Capture & Analyze.";
+        }
+      };
+      probe.src = `/api/esp32-preview?t=${Date.now()}`;
     }
 
     closeEspPreviewBtn.addEventListener("click", stopEspModal);
     closeEspModalBtn.addEventListener("click", stopEspModal);
 
     async function triggerEspCapture() {
-      espCaptureBtn.disabled = true;
       espModalCaptureBtn.disabled = true;
       espStatusMsg.textContent = "Sending capture command to ESP32-CAM...";
-      espModalMeta.textContent = "Waiting for ESP32-CAM to capture...";
+      espModalMeta.textContent = "Capturing & analyzing tomato leaf...";
       const prevName = lastEspImageName;
       try {
         const resp = await fetch("/api/esp32-capture", { method: "POST" });
@@ -1033,6 +1052,7 @@
           const latest = data.latest;
           if (latest && latest.source === "ESP32-CAM" && latest.image !== prevName) {
             await loadLatestEspScan();
+            stopEspModal();
             return;
           }
         }
@@ -1042,17 +1062,20 @@
         espStatusMsg.textContent = err.message || "Capture trigger failed.";
         espModalMeta.textContent = err.message || "Capture trigger failed.";
       } finally {
-        espCaptureBtn.disabled = false;
         espModalCaptureBtn.disabled = false;
       }
     }
 
-    espCaptureBtn.addEventListener("click", triggerEspCapture);
     espModalCaptureBtn.addEventListener("click", triggerEspCapture);
 
     openEspPreviewBtn.addEventListener("click", () => {
+      espModalBadge.innerHTML = "";
+      espModalMeta.textContent = "Starting ESP32-CAM live view...";
       espPreviewModal.classList.add("active");
-      loadLatestEspScan();
+      refreshEspLiveFrame();
+      if (!espModalTimer) {
+        espModalTimer = setInterval(refreshEspLiveFrame, 1200);
+      }
     });
 
     async function loadLatestEspScan() {

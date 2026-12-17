@@ -38,6 +38,8 @@ _SITE_ACTIVE_OVERRIDE: bool | None = None
 _ESP32_LED_OVERRIDE: bool | None = None
 _ESP32_FLIP_OVERRIDE: bool | None = None
 _ESP32_CAPTURE_OVERRIDE: bool | None = None
+_ESP32_PREVIEW_UNTIL: float = 0.0
+_LATEST_PREVIEW_JPEG: bytes | None = None
 
 
 def _default_site_active() -> bool:
@@ -243,6 +245,15 @@ def set_esp32_capture(pending: bool) -> None:
                     )
         except Exception as exc:
             print(f"TiDB esp32_capture write failed: {exc}")
+
+
+def get_esp32_preview() -> bool:
+    return time.time() < _ESP32_PREVIEW_UNTIL
+
+
+def set_esp32_preview(active: bool) -> None:
+    global _ESP32_PREVIEW_UNTIL
+    _ESP32_PREVIEW_UNTIL = (time.time() + 25.0) if active else 0.0
 
 
 def get_local_ip() -> str:
@@ -602,8 +613,16 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                     "led": get_esp32_led(),
                     "flip": get_esp32_flip(),
                     "capture": get_esp32_capture(),
+                    "preview": get_esp32_preview(),
                 },
             )
+            return
+
+        if path == "/api/esp32-preview":
+            if _LATEST_PREVIEW_JPEG is None:
+                self.send_error(HTTPStatus.NOT_FOUND, "No live preview frame yet.")
+                return
+            self.send_bytes(_LATEST_PREVIEW_JPEG, "image/jpeg")
             return
 
         if path.startswith("/output/"):
@@ -680,7 +699,38 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 set_esp32_led(bool(payload["led"]))
             if "flip" in payload:
                 set_esp32_flip(bool(payload["flip"]))
-            self.send_json(HTTPStatus.OK, {"led": get_esp32_led(), "flip": get_esp32_flip()})
+            if "preview" in payload:
+                set_esp32_preview(bool(payload["preview"]))
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "led": get_esp32_led(),
+                    "flip": get_esp32_flip(),
+                    "preview": get_esp32_preview(),
+                },
+            )
+            return
+
+        if path == "/api/esp32-preview":
+            global _LATEST_PREVIEW_JPEG
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length <= 0:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty preview frame."})
+                return
+            frame_bytes = self.rfile.read(content_length)
+            if get_esp32_flip():
+                import cv2
+                import numpy as np
+
+                arr = np.frombuffer(frame_bytes, dtype=np.uint8)
+                img_cv = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                if img_cv is not None:
+                    img_cv = cv2.rotate(img_cv, cv2.ROTATE_180)
+                    ok, buf = cv2.imencode(".jpg", img_cv, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                    if ok:
+                        frame_bytes = buf.tobytes()
+            _LATEST_PREVIEW_JPEG = frame_bytes
+            self.send_json(HTTPStatus.OK, {"ok": True})
             return
 
         if path == "/api/esp32-capture":
