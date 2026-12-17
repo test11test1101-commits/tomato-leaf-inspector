@@ -710,8 +710,8 @@
           and appear below.
         </p>
         <div class="btn-row">
-          <button type="button" class="btn btn-tomato" id="openEspPreviewBtn">Open Live ESP32-CAM Preview</button>
-          <button type="button" class="btn btn-leaf" id="fetchLatestEspBtn">Load Latest ESP32-CAM Scan</button>
+          <button type="button" class="btn btn-tomato" id="espCaptureBtn">Capture Photo (ESP32-CAM)</button>
+          <button type="button" class="btn btn-leaf" id="openEspPreviewBtn">Open Preview Popup</button>
           <button type="button" class="btn" id="espLedBtn" style="background:#374151; color:#fff;">LED Light: OFF</button>
         </div>
         <div style="margin-top:12px;">
@@ -888,7 +888,7 @@
       <div class="camera-actions">
         <button type="button" class="btn" id="espModalLedBtn" style="background:#374151;color:#fff;margin-right:auto;">LED Light: OFF</button>
         <button type="button" class="btn" id="closeEspModalBtn" style="background:#e5ebe7;color:var(--text-main);">Close</button>
-        <button type="button" class="btn btn-leaf" id="refreshEspModalBtn">Refresh Now</button>
+        <button type="button" class="btn btn-tomato" id="espModalCaptureBtn">Capture Photo</button>
       </div>
     </div>
   </div>
@@ -929,13 +929,13 @@
     const sourceSelect = document.getElementById("sourceSelect");
     const cpPanel = document.getElementById("cpPanel");
     const esp32Panel = document.getElementById("esp32Panel");
-    const fetchLatestEspBtn = document.getElementById("fetchLatestEspBtn");
     const espStatusMsg = document.getElementById("espStatusMsg");
+    const espCaptureBtn = document.getElementById("espCaptureBtn");
     const openEspPreviewBtn = document.getElementById("openEspPreviewBtn");
     const espPreviewModal = document.getElementById("espPreviewModal");
     const closeEspPreviewBtn = document.getElementById("closeEspPreviewBtn");
     const closeEspModalBtn = document.getElementById("closeEspModalBtn");
-    const refreshEspModalBtn = document.getElementById("refreshEspModalBtn");
+    const espModalCaptureBtn = document.getElementById("espModalCaptureBtn");
     const espPreviewImg = document.getElementById("espPreviewImg");
     const espModalMeta = document.getElementById("espModalMeta");
     const espModalBadge = document.getElementById("espModalBadge");
@@ -943,6 +943,7 @@
     const espModalLedBtn = document.getElementById("espModalLedBtn");
     const espFlipToggle = document.getElementById("espFlipToggle");
     let espLedOn = false;
+    let lastEspImageName = null;
     let espTimer = null;
     let espModalTimer = null;
 
@@ -1013,14 +1014,45 @@
 
     closeEspPreviewBtn.addEventListener("click", stopEspModal);
     closeEspModalBtn.addEventListener("click", stopEspModal);
-    refreshEspModalBtn.addEventListener("click", loadLatestEspScan);
+
+    async function triggerEspCapture() {
+      espCaptureBtn.disabled = true;
+      espModalCaptureBtn.disabled = true;
+      espStatusMsg.textContent = "Sending capture command to ESP32-CAM...";
+      espModalMeta.textContent = "Waiting for ESP32-CAM to capture...";
+      const prevName = lastEspImageName;
+      try {
+        const resp = await fetch("/api/esp32-capture", { method: "POST" });
+        if (!resp.ok) throw new Error("Failed to send capture command.");
+
+        for (let i = 0; i < 15; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const latestResp = await fetch("/api/latest");
+          if (!latestResp.ok) continue;
+          const data = await latestResp.json();
+          const latest = data.latest;
+          if (latest && latest.source === "ESP32-CAM" && latest.image !== prevName) {
+            await loadLatestEspScan();
+            return;
+          }
+        }
+        espStatusMsg.textContent = "Timed out waiting for ESP32-CAM. Make sure the device is powered on.";
+        espModalMeta.textContent = "Timed out waiting for ESP32-CAM.";
+      } catch (err) {
+        espStatusMsg.textContent = err.message || "Capture trigger failed.";
+        espModalMeta.textContent = err.message || "Capture trigger failed.";
+      } finally {
+        espCaptureBtn.disabled = false;
+        espModalCaptureBtn.disabled = false;
+      }
+    }
+
+    espCaptureBtn.addEventListener("click", triggerEspCapture);
+    espModalCaptureBtn.addEventListener("click", triggerEspCapture);
 
     openEspPreviewBtn.addEventListener("click", () => {
       espPreviewModal.classList.add("active");
       loadLatestEspScan();
-      if (!espModalTimer) {
-        espModalTimer = setInterval(loadLatestEspScan, 3000);
-      }
     });
 
     async function loadLatestEspScan() {
@@ -1036,6 +1068,7 @@
           return;
         }
         espStatusMsg.textContent = `Latest: ${latest.image} (${latest.created_at})`;
+        lastEspImageName = latest.image;
         const pct = Number(latest.affected_percentage).toFixed(2);
         const healthyPct = Math.max(0, 100 - Number(latest.affected_percentage)).toFixed(2);
         resPercent.textContent = `${pct}%`;
@@ -1059,8 +1092,6 @@
         espModalMeta.textContent = "Could not reach server.";
       }
     }
-
-    fetchLatestEspBtn.addEventListener("click", loadLatestEspScan);
 
     sourceSelect.addEventListener("change", () => {
       const isEsp = sourceSelect.value === "esp32";

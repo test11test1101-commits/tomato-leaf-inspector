@@ -37,6 +37,7 @@ LED_STATE_PATH = OUTPUT_DIR / "led_state.json"
 _SITE_ACTIVE_OVERRIDE: bool | None = None
 _ESP32_LED_OVERRIDE: bool | None = None
 _ESP32_FLIP_OVERRIDE: bool | None = None
+_ESP32_CAPTURE_OVERRIDE: bool | None = None
 
 
 def _default_site_active() -> bool:
@@ -202,6 +203,46 @@ def set_esp32_flip(flip: bool) -> None:
                     )
         except Exception as exc:
             print(f"TiDB esp32_flip write failed: {exc}")
+
+
+def get_esp32_capture() -> bool:
+    global _ESP32_CAPTURE_OVERRIDE
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT setting_value FROM site_settings WHERE setting_key = 'esp32_capture'"
+                    )
+                    row = cur.fetchone()
+                    if row is not None:
+                        return row["setting_value"] == "1"
+        except Exception as exc:
+            print(f"TiDB esp32_capture read failed: {exc}")
+    if _ESP32_CAPTURE_OVERRIDE is not None:
+        return _ESP32_CAPTURE_OVERRIDE
+    return False
+
+
+def set_esp32_capture(pending: bool) -> None:
+    global _ESP32_CAPTURE_OVERRIDE
+    _ESP32_CAPTURE_OVERRIDE = pending
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO site_settings (setting_key, setting_value)
+                        VALUES ('esp32_capture', %s)
+                        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                        """,
+                        ("1" if pending else "0",),
+                    )
+        except Exception as exc:
+            print(f"TiDB esp32_capture write failed: {exc}")
 
 
 def get_local_ip() -> str:
@@ -555,7 +596,14 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/esp32-led":
-            self.send_json(HTTPStatus.OK, {"led": get_esp32_led(), "flip": get_esp32_flip()})
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "led": get_esp32_led(),
+                    "flip": get_esp32_flip(),
+                    "capture": get_esp32_capture(),
+                },
+            )
             return
 
         if path.startswith("/output/"):
@@ -635,6 +683,11 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, {"led": get_esp32_led(), "flip": get_esp32_flip()})
             return
 
+        if path == "/api/esp32-capture":
+            set_esp32_capture(True)
+            self.send_json(HTTPStatus.OK, {"capture": True})
+            return
+
         if path == "/api/esp32-upload":
             content_type = self.headers.get("Content-Type", "")
             content_length = int(self.headers.get("Content-Length", "0"))
@@ -673,6 +726,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
 
             orig_blob = _encode_for_db(upload_path) if _tidb_configured() else None
             proc_blob = _encode_for_db(res.output_image_path) if _tidb_configured() else None
+            set_esp32_capture(False)
             save_result(
                 {
                     "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),

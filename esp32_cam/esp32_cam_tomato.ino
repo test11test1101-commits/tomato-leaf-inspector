@@ -31,8 +31,8 @@ const char* LED_STATUS_URL = "https://tomato-leaf-inspector.onrender.com/api/esp
 #define TRIGGER_PIN 13
 #define FLASH_LED_PIN 4
 #define USE_FLASH_ON_CAPTURE false  // true = flash briefly on capture even if web LED is OFF
-const unsigned long AUTO_CAPTURE_MS = 15000;  // Auto-capture every 15s (set 0 for button-only)
-const unsigned long LED_POLL_MS = 3000;       // Poll web LED ON/OFF button every 3s
+const unsigned long AUTO_CAPTURE_MS = 0;      // 0 = capture only when Capture button is clicked (or GPIO 13 pressed)
+const unsigned long LED_POLL_MS = 2000;       // Poll web Capture & LED buttons every 2s
 unsigned long lastCaptureTime = 0;
 unsigned long lastLedPollTime = 0;
 bool webLedOn = false;
@@ -163,11 +163,17 @@ void syncLedFromServer() {
   }
 
   if (code == 200) {
-    bool nextLed = body.indexOf("true") >= 0;
+    bool nextLed = (body.indexOf("\"led\": true") >= 0) || (body.indexOf("\"led\":true") >= 0);
     if (nextLed != webLedOn) {
       webLedOn = nextLed;
       digitalWrite(FLASH_LED_PIN, webLedOn ? HIGH : LOW);
       Serial.printf("LED switched %s from web UI\n", webLedOn ? "ON" : "OFF");
+    }
+
+    bool shouldCapture = (body.indexOf("\"capture\": true") >= 0) || (body.indexOf("\"capture\":true") >= 0);
+    if (shouldCapture) {
+      Serial.println("Capture button clicked from web UI!");
+      captureAndSend();
     }
   }
 }
@@ -259,7 +265,6 @@ void setup() {
 
   connectWiFi();
   syncLedFromServer();
-  captureAndSend();
   lastCaptureTime = millis();
   lastLedPollTime = millis();
 }
