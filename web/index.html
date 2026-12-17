@@ -726,7 +726,7 @@
             Robot Controller
           </div>
           <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:12px;">
-            Tap once = 1 step &bull; Long press (hold) = Run faster
+            Tap once = 1 step &bull; Long press (hold) = Run faster &bull; Keys: <strong>W A S D</strong> or <strong>Arrows</strong> (<strong>Space</strong> = Stop)
           </p>
           <div style="display:grid; grid-template-columns:repeat(3, 76px); gap:8px; justify-content:center; user-select:none; touch-action:manipulation;">
             <div></div>
@@ -1042,6 +1042,64 @@
       btn.addEventListener("pointerup", onUp);
       btn.addEventListener("pointerleave", onUp);
       btn.addEventListener("pointercancel", onUp);
+    });
+
+    const keyDirMap = {
+      ArrowUp: "forward",
+      KeyW: "forward",
+      ArrowDown: "backward",
+      KeyS: "backward",
+      ArrowLeft: "left",
+      KeyA: "left",
+      ArrowRight: "right",
+      KeyD: "right",
+    };
+
+    let activeKeyCode = null;
+    window.addEventListener("keydown", (e) => {
+      if (sourceSelect.value !== "esp32") return;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+
+      if (e.code === "Space") {
+        e.preventDefault();
+        activeKeyCode = null;
+        activeDir = "stop";
+        isHolding = true;
+        stopRobot();
+        sendRobotCmd("stop", "stop", 0);
+        return;
+      }
+
+      const dir = keyDirMap[e.code];
+      if (!dir) return;
+      e.preventDefault();
+      if (e.repeat || activeKeyCode === e.code) return;
+
+      activeKeyCode = e.code;
+      stopRobot();
+      activeDir = dir;
+      isHolding = false;
+      robotStatusMsg.textContent = `Step: ${dir.toUpperCase()} (1 step)`;
+      sendRobotCmd(dir, "step", 150);
+
+      holdDetectTimer = setTimeout(() => {
+        if (activeDir !== dir) return;
+        isHolding = true;
+        robotStatusMsg.textContent = `Long Press (Fast): ${dir.toUpperCase()}`;
+        sendRobotCmd(dir, "hold", 255);
+        holdKeepAliveTimer = setInterval(() => {
+          if (activeDir === dir && isHolding) {
+            sendRobotCmd(dir, "hold", 255);
+          }
+        }, 300);
+      }, 280);
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === activeKeyCode) {
+        activeKeyCode = null;
+        stopRobot();
+      }
     });
     let espLedOn = false;
     let lastEspImageName = null;
