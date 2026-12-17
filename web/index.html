@@ -712,6 +712,7 @@
         <div class="btn-row">
           <button type="button" class="btn btn-tomato" id="openEspPreviewBtn">Open Live ESP32-CAM Preview</button>
           <button type="button" class="btn btn-leaf" id="fetchLatestEspBtn">Load Latest ESP32-CAM Scan</button>
+          <button type="button" class="btn" id="espLedBtn" style="background:#374151; color:#fff;">LED Light: OFF</button>
         </div>
         <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
       </div>
@@ -879,6 +880,7 @@
         <span id="espModalBadge"></span>
       </div>
       <div class="camera-actions">
+        <button type="button" class="btn" id="espModalLedBtn" style="background:#374151;color:#fff;margin-right:auto;">LED Light: OFF</button>
         <button type="button" class="btn" id="closeEspModalBtn" style="background:#e5ebe7;color:var(--text-main);">Close</button>
         <button type="button" class="btn btn-leaf" id="refreshEspModalBtn">Refresh Now</button>
       </div>
@@ -931,8 +933,55 @@
     const espPreviewImg = document.getElementById("espPreviewImg");
     const espModalMeta = document.getElementById("espModalMeta");
     const espModalBadge = document.getElementById("espModalBadge");
+    const espLedBtn = document.getElementById("espLedBtn");
+    const espModalLedBtn = document.getElementById("espModalLedBtn");
+    let espLedOn = false;
     let espTimer = null;
     let espModalTimer = null;
+
+    function renderLedButtons() {
+      const label = espLedOn ? "LED Light: ON" : "LED Light: OFF";
+      const bg = espLedOn ? "#eab308" : "#374151";
+      const color = espLedOn ? "#1f2923" : "#ffffff";
+      [espLedBtn, espModalLedBtn].forEach((btn) => {
+        btn.textContent = label;
+        btn.style.background = bg;
+        btn.style.color = color;
+      });
+    }
+
+    async function loadEspLedState() {
+      try {
+        const resp = await fetch("/api/esp32-led");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        espLedOn = Boolean(data.led);
+        renderLedButtons();
+      } catch (_) {}
+    }
+
+    async function toggleEspLed() {
+      const nextState = !espLedOn;
+      espLedBtn.disabled = true;
+      espModalLedBtn.disabled = true;
+      try {
+        const resp = await fetch("/api/esp32-led", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ led: nextState }),
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        espLedOn = Boolean(data.led);
+        renderLedButtons();
+      } finally {
+        espLedBtn.disabled = false;
+        espModalLedBtn.disabled = false;
+      }
+    }
+
+    espLedBtn.addEventListener("click", toggleEspLed);
+    espModalLedBtn.addEventListener("click", toggleEspLed);
 
     function stopEspModal() {
       if (espModalTimer) {
@@ -1000,6 +1049,7 @@
       if (isEsp) {
         espAutoRefresh.checked = true;
         espAutoRefresh.dispatchEvent(new Event("change"));
+        loadEspLedState();
         loadLatestEspScan();
       }
     });

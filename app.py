@@ -33,7 +33,9 @@ UPLOAD_DIR = BASE_DIR / "uploads"
 OUTPUT_DIR = BASE_DIR / "output"
 CSV_PATH = OUTPUT_DIR / "results.csv"
 STATE_PATH = OUTPUT_DIR / "site_state.json"
+LED_STATE_PATH = OUTPUT_DIR / "led_state.json"
 _SITE_ACTIVE_OVERRIDE: bool | None = None
+_ESP32_LED_OVERRIDE: bool | None = None
 
 
 def _default_site_active() -> bool:
@@ -108,6 +110,57 @@ def set_site_active(active: bool) -> None:
 
 def is_maintenance_mode() -> bool:
     return not get_site_active()
+
+
+def get_esp32_led() -> bool:
+    global _ESP32_LED_OVERRIDE
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT setting_value FROM site_settings WHERE setting_key = 'esp32_led'"
+                    )
+                    row = cur.fetchone()
+                    if row is not None:
+                        return row["setting_value"] == "1"
+        except Exception as exc:
+            print(f"TiDB esp32_led read failed: {exc}")
+
+    if _ESP32_LED_OVERRIDE is not None:
+        return _ESP32_LED_OVERRIDE
+
+    if LED_STATE_PATH.exists():
+        try:
+            return bool(json.loads(LED_STATE_PATH.read_text(encoding="utf-8")).get("led", False))
+        except Exception:
+            pass
+    return False
+
+
+def set_esp32_led(led_on: bool) -> None:
+    global _ESP32_LED_OVERRIDE
+    _ESP32_LED_OVERRIDE = led_on
+
+    if _tidb_configured():
+        try:
+            init_tidb_table()
+            with _get_tidb_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        INSERT INTO site_settings (setting_key, setting_value)
+                        VALUES ('esp32_led', %s)
+                        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)
+                        """,
+                        ("1" if led_on else "0",),
+                    )
+        except Exception as exc:
+            print(f"TiDB esp32_led write failed: {exc}")
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    LED_STATE_PATH.write_text(json.dumps({"led": led_on}), encoding="utf-8")
 
 
 def get_local_ip() -> str:
@@ -460,6 +513,10 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, {"latest": latest})
             return
 
+        if path == "/api/esp32-led":
+            self.send_json(HTTPStatus.OK, {"led": get_esp32_led()})
+            return
+
         if path.startswith("/output/"):
             rel_name = Path(path.removeprefix("/output/")).name
             local_file = OUTPUT_DIR / rel_name
@@ -522,6 +579,19 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if path == "/api/esp32-led":
+            content_length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+            led_on = bool(payload.get("led", False))
+            set_esp32_led(led_on)
+            self.send_json(HTTPStatus.OK, {"led": led_on})
+            return
+
         if path == "/api/esp32-upload":
             content_type = self.headers.get("Content-Type", "")
             content_length = int(self.headers.get("Content-Length", "0"))
@@ -576,6 +646,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                     "affected_pixels": res.affected_pixels,
                     "affected_percentage": round(res.affected_percentage, 2),
                     "severity": res.severity,
+                    "led": get_esp32_led(),
                 },
             )
             return
