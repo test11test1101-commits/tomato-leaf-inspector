@@ -40,6 +40,7 @@ _ESP32_FLIP_OVERRIDE: bool | None = None
 _ESP32_CAPTURE_OVERRIDE: bool | None = None
 _ESP32_PREVIEW_UNTIL: float = 0.0
 _LATEST_PREVIEW_JPEG: bytes | None = None
+_TIDB_INITIALIZED: bool = False
 
 
 def _default_site_active() -> bool:
@@ -61,6 +62,9 @@ def _verify_admin(username: str, password: str) -> bool:
 
 def get_site_active() -> bool:
     global _SITE_ACTIVE_OVERRIDE
+    if _SITE_ACTIVE_OVERRIDE is not None:
+        return _SITE_ACTIVE_OVERRIDE
+
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -71,21 +75,21 @@ def get_site_active() -> bool:
                     )
                     row = cur.fetchone()
                     if row is not None:
-                        return row["setting_value"] == "1"
+                        _SITE_ACTIVE_OVERRIDE = row["setting_value"] == "1"
+                        return _SITE_ACTIVE_OVERRIDE
         except Exception as exc:
             print(f"TiDB site_active read failed: {exc}")
-
-    if _SITE_ACTIVE_OVERRIDE is not None:
-        return _SITE_ACTIVE_OVERRIDE
 
     if STATE_PATH.exists():
         try:
             data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-            return bool(data.get("active", _default_site_active()))
+            _SITE_ACTIVE_OVERRIDE = bool(data.get("active", _default_site_active()))
+            return _SITE_ACTIVE_OVERRIDE
         except Exception:
             pass
 
-    return _default_site_active()
+    _SITE_ACTIVE_OVERRIDE = _default_site_active()
+    return _SITE_ACTIVE_OVERRIDE
 
 
 def set_site_active(active: bool) -> None:
@@ -118,6 +122,9 @@ def is_maintenance_mode() -> bool:
 
 def get_esp32_led() -> bool:
     global _ESP32_LED_OVERRIDE
+    if _ESP32_LED_OVERRIDE is not None:
+        return _ESP32_LED_OVERRIDE
+
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -128,18 +135,18 @@ def get_esp32_led() -> bool:
                     )
                     row = cur.fetchone()
                     if row is not None:
-                        return row["setting_value"] == "1"
+                        _ESP32_LED_OVERRIDE = row["setting_value"] == "1"
+                        return _ESP32_LED_OVERRIDE
         except Exception as exc:
             print(f"TiDB esp32_led read failed: {exc}")
 
-    if _ESP32_LED_OVERRIDE is not None:
-        return _ESP32_LED_OVERRIDE
-
     if LED_STATE_PATH.exists():
         try:
-            return bool(json.loads(LED_STATE_PATH.read_text(encoding="utf-8")).get("led", False))
+            _ESP32_LED_OVERRIDE = bool(json.loads(LED_STATE_PATH.read_text(encoding="utf-8")).get("led", False))
+            return _ESP32_LED_OVERRIDE
         except Exception:
             pass
+    _ESP32_LED_OVERRIDE = False
     return False
 
 
@@ -169,6 +176,8 @@ def set_esp32_led(led_on: bool) -> None:
 
 def get_esp32_flip() -> bool:
     global _ESP32_FLIP_OVERRIDE
+    if _ESP32_FLIP_OVERRIDE is not None:
+        return _ESP32_FLIP_OVERRIDE
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -179,11 +188,11 @@ def get_esp32_flip() -> bool:
                     )
                     row = cur.fetchone()
                     if row is not None:
-                        return row["setting_value"] == "1"
+                        _ESP32_FLIP_OVERRIDE = row["setting_value"] == "1"
+                        return _ESP32_FLIP_OVERRIDE
         except Exception as exc:
             print(f"TiDB esp32_flip read failed: {exc}")
-    if _ESP32_FLIP_OVERRIDE is not None:
-        return _ESP32_FLIP_OVERRIDE
+    _ESP32_FLIP_OVERRIDE = True
     return True
 
 
@@ -209,6 +218,8 @@ def set_esp32_flip(flip: bool) -> None:
 
 def get_esp32_capture() -> bool:
     global _ESP32_CAPTURE_OVERRIDE
+    if _ESP32_CAPTURE_OVERRIDE is not None:
+        return _ESP32_CAPTURE_OVERRIDE
     if _tidb_configured():
         try:
             init_tidb_table()
@@ -219,11 +230,11 @@ def get_esp32_capture() -> bool:
                     )
                     row = cur.fetchone()
                     if row is not None:
-                        return row["setting_value"] == "1"
+                        _ESP32_CAPTURE_OVERRIDE = row["setting_value"] == "1"
+                        return _ESP32_CAPTURE_OVERRIDE
         except Exception as exc:
             print(f"TiDB esp32_capture read failed: {exc}")
-    if _ESP32_CAPTURE_OVERRIDE is not None:
-        return _ESP32_CAPTURE_OVERRIDE
+    _ESP32_CAPTURE_OVERRIDE = False
     return False
 
 
@@ -304,13 +315,17 @@ def _get_tidb_conn():
         password=os.environ.get("TIDB_PASSWORD", ""),
         database=os.environ.get("TIDB_DATABASE", "test"),
         ssl={"ssl": ssl_ctx},
+        connect_timeout=5,
+        read_timeout=10,
+        write_timeout=10,
         autocommit=True,
         cursorclass=pymysql.cursors.DictCursor,
     )
 
 
 def init_tidb_table() -> None:
-    if not _tidb_configured():
+    global _TIDB_INITIALIZED
+    if _TIDB_INITIALIZED or not _tidb_configured():
         return
     with _get_tidb_conn() as conn:
         with conn.cursor() as cur:
@@ -350,6 +365,7 @@ def init_tidb_table() -> None:
                 )
                 """
             )
+    _TIDB_INITIALIZED = True
 
 
 def _encode_for_db(file_path: Path, max_dim: int = 900) -> bytes:
