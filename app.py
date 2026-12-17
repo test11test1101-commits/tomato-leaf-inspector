@@ -41,6 +41,13 @@ _ESP32_CAPTURE_OVERRIDE: bool | None = None
 _ESP32_PREVIEW_UNTIL: float = 0.0
 _LATEST_PREVIEW_JPEG: bytes | None = None
 _TIDB_INITIALIZED: bool = False
+_ROBOT_CMD: dict[str, object] = {
+    "dir": "stop",
+    "mode": "stop",
+    "speed": 0,
+    "seq": 0,
+    "expires_at": 0.0,
+}
 
 
 def _default_site_active() -> bool:
@@ -665,6 +672,25 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             self.send_bytes(_LATEST_PREVIEW_JPEG, "image/jpeg")
             return
 
+        if path == "/api/robot-cmd":
+            now = time.time()
+            if now > float(_ROBOT_CMD.get("expires_at", 0.0)):
+                self.send_json(
+                    HTTPStatus.OK,
+                    {"dir": "stop", "mode": "stop", "speed": 0, "seq": _ROBOT_CMD["seq"]},
+                )
+            else:
+                self.send_json(
+                    HTTPStatus.OK,
+                    {
+                        "dir": _ROBOT_CMD["dir"],
+                        "mode": _ROBOT_CMD["mode"],
+                        "speed": _ROBOT_CMD["speed"],
+                        "seq": _ROBOT_CMD["seq"],
+                    },
+                )
+            return
+
         if path.startswith("/output/"):
             rel_name = Path(path.removeprefix("/output/")).name
             local_file = OUTPUT_DIR / rel_name
@@ -760,6 +786,49 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             frame_bytes = self.rfile.read(content_length)
             _LATEST_PREVIEW_JPEG = _clean_esp32_frame(frame_bytes, flip=get_esp32_flip())
             self.send_json(HTTPStatus.OK, {"ok": True})
+            return
+
+        if path == "/api/robot-cmd":
+            content_length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except Exception:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+            direction = str(payload.get("dir", "stop")).strip().lower()
+            mode = str(payload.get("mode", "step")).strip().lower()
+            if direction not in {"forward", "backward", "left", "right", "stop"}:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid direction."})
+                return
+            if mode not in {"step", "hold", "stop"}:
+                mode = "step"
+            if direction == "stop" or mode == "stop":
+                speed = 0
+                ttl = 0.0
+                direction = "stop"
+                mode = "stop"
+            elif mode == "hold":
+                speed = int(payload.get("speed", 255))
+                ttl = 1.2
+            else:
+                speed = int(payload.get("speed", 150))
+                ttl = 0.45
+
+            _ROBOT_CMD["dir"] = direction
+            _ROBOT_CMD["mode"] = mode
+            _ROBOT_CMD["speed"] = max(0, min(255, speed))
+            _ROBOT_CMD["seq"] = int(_ROBOT_CMD["seq"]) + 1
+            _ROBOT_CMD["expires_at"] = time.time() + ttl
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "dir": _ROBOT_CMD["dir"],
+                    "mode": _ROBOT_CMD["mode"],
+                    "speed": _ROBOT_CMD["speed"],
+                    "seq": _ROBOT_CMD["seq"],
+                },
+            )
             return
 
         if path == "/api/esp32-capture":

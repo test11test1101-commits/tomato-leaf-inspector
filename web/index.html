@@ -719,6 +719,31 @@
             <span>Flip 180&deg; (fix upside-down camera)</span>
           </label>
         </div>
+
+        <!-- Robot Movement Controller -->
+        <div style="margin-top:18px; padding-top:16px; border-top:1px solid var(--border);">
+          <div style="font-weight:700; color:var(--leaf-dark); font-size:0.95rem; margin-bottom:4px;">
+            Robot Controller
+          </div>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:12px;">
+            Tap once = 1 step &bull; Long press (hold) = Run faster
+          </p>
+          <div style="display:grid; grid-template-columns:repeat(3, 76px); gap:8px; justify-content:center; user-select:none; touch-action:manipulation;">
+            <div></div>
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="forward" style="padding:12px 0; font-size:1.1rem;" title="Forward">&#9650;</button>
+            <div></div>
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="left" style="padding:12px 0; font-size:1.1rem;" title="Left">&#9664;</button>
+            <button type="button" class="btn btn-tomato" id="dpadStopBtn" style="padding:12px 0; font-size:0.9rem;" title="Stop">&#9632;</button>
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="right" style="padding:12px 0; font-size:1.1rem;" title="Right">&#9654;</button>
+            <div></div>
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="backward" style="padding:12px 0; font-size:1.1rem;" title="Backward">&#9660;</button>
+            <div></div>
+          </div>
+          <p id="robotStatusMsg" style="font-size:0.82rem; color:var(--leaf-dark); font-weight:600; margin-top:10px;">
+            Motor: Stopped
+          </p>
+        </div>
+
         <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
       </div>
     </section>
@@ -942,6 +967,82 @@
     const espLedBtn = document.getElementById("espLedBtn");
     const espModalLedBtn = document.getElementById("espModalLedBtn");
     const espFlipToggle = document.getElementById("espFlipToggle");
+    const robotStatusMsg = document.getElementById("robotStatusMsg");
+    const dpadStopBtn = document.getElementById("dpadStopBtn");
+    const dpadBtns = document.querySelectorAll(".dpad-btn");
+    let holdDetectTimer = null;
+    let holdKeepAliveTimer = null;
+    let activeDir = null;
+    let isHolding = false;
+
+    async function sendRobotCmd(dir, mode, speed) {
+      try {
+        await fetch("/api/robot-cmd", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dir, mode, speed }),
+        });
+      } catch (_) {}
+    }
+
+    function stopRobot() {
+      if (holdDetectTimer) {
+        clearTimeout(holdDetectTimer);
+        holdDetectTimer = null;
+      }
+      if (holdKeepAliveTimer) {
+        clearInterval(holdKeepAliveTimer);
+        holdKeepAliveTimer = null;
+      }
+      if (activeDir && isHolding) {
+        sendRobotCmd("stop", "stop", 0);
+      }
+      activeDir = null;
+      isHolding = false;
+      robotStatusMsg.textContent = "Motor: Stopped";
+    }
+
+    dpadStopBtn.addEventListener("click", () => {
+      activeDir = "stop";
+      isHolding = true;
+      stopRobot();
+      sendRobotCmd("stop", "stop", 0);
+    });
+
+    dpadBtns.forEach((btn) => {
+      const dir = btn.dataset.dir;
+      const onDown = (e) => {
+        e.preventDefault();
+        stopRobot();
+        activeDir = dir;
+        isHolding = false;
+        robotStatusMsg.textContent = `Step: ${dir.toUpperCase()} (1 step)`;
+        sendRobotCmd(dir, "step", 150);
+
+        holdDetectTimer = setTimeout(() => {
+          if (activeDir !== dir) return;
+          isHolding = true;
+          robotStatusMsg.textContent = `Long Press (Fast): ${dir.toUpperCase()}`;
+          sendRobotCmd(dir, "hold", 255);
+          holdKeepAliveTimer = setInterval(() => {
+            if (activeDir === dir && isHolding) {
+              sendRobotCmd(dir, "hold", 255);
+            }
+          }, 300);
+        }, 280);
+      };
+
+      const onUp = () => {
+        if (activeDir === dir) {
+          stopRobot();
+        }
+      };
+
+      btn.addEventListener("pointerdown", onDown);
+      btn.addEventListener("pointerup", onUp);
+      btn.addEventListener("pointerleave", onUp);
+      btn.addEventListener("pointercancel", onUp);
+    });
     let espLedOn = false;
     let lastEspImageName = null;
     let espTimer = null;
