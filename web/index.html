@@ -710,6 +710,7 @@
           and appear below.
         </p>
         <div class="btn-row">
+          <button type="button" class="btn btn-tomato" id="openEspPreviewBtn">Open Live ESP32-CAM Preview</button>
           <button type="button" class="btn btn-leaf" id="fetchLatestEspBtn">Load Latest ESP32-CAM Scan</button>
         </div>
         <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
@@ -864,6 +865,26 @@
     </div>
   </div>
 
+  <div class="camera-modal" id="espPreviewModal">
+    <div class="camera-box" style="max-width:640px;">
+      <div class="camera-header">
+        <span>ESP32-CAM Live Capture Preview</span>
+        <button type="button" id="closeEspPreviewBtn" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--leaf-dark);">&times;</button>
+      </div>
+      <div class="camera-video-wrap" style="background:#111; text-align:center;">
+        <img id="espPreviewImg" alt="Live ESP32-CAM capture" style="width:100%; max-height:60vh; object-fit:contain; display:block;" />
+      </div>
+      <div style="padding:12px 18px; background:#f9fbf9; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.88rem;">
+        <span id="espModalMeta" style="color:var(--text-muted);">Waiting for ESP32-CAM upload...</span>
+        <span id="espModalBadge"></span>
+      </div>
+      <div class="camera-actions">
+        <button type="button" class="btn" id="closeEspModalBtn" style="background:#e5ebe7;color:var(--text-main);">Close</button>
+        <button type="button" class="btn btn-leaf" id="refreshEspModalBtn">Refresh Now</button>
+      </div>
+    </div>
+  </div>
+
   <canvas id="cameraCanvas" hidden></canvas>
 
   <script>
@@ -902,7 +923,36 @@
     const esp32Panel = document.getElementById("esp32Panel");
     const fetchLatestEspBtn = document.getElementById("fetchLatestEspBtn");
     const espStatusMsg = document.getElementById("espStatusMsg");
+    const openEspPreviewBtn = document.getElementById("openEspPreviewBtn");
+    const espPreviewModal = document.getElementById("espPreviewModal");
+    const closeEspPreviewBtn = document.getElementById("closeEspPreviewBtn");
+    const closeEspModalBtn = document.getElementById("closeEspModalBtn");
+    const refreshEspModalBtn = document.getElementById("refreshEspModalBtn");
+    const espPreviewImg = document.getElementById("espPreviewImg");
+    const espModalMeta = document.getElementById("espModalMeta");
+    const espModalBadge = document.getElementById("espModalBadge");
     let espTimer = null;
+    let espModalTimer = null;
+
+    function stopEspModal() {
+      if (espModalTimer) {
+        clearInterval(espModalTimer);
+        espModalTimer = null;
+      }
+      espPreviewModal.classList.remove("active");
+    }
+
+    closeEspPreviewBtn.addEventListener("click", stopEspModal);
+    closeEspModalBtn.addEventListener("click", stopEspModal);
+    refreshEspModalBtn.addEventListener("click", loadLatestEspScan);
+
+    openEspPreviewBtn.addEventListener("click", () => {
+      espPreviewModal.classList.add("active");
+      loadLatestEspScan();
+      if (!espModalTimer) {
+        espModalTimer = setInterval(loadLatestEspScan, 3000);
+      }
+    });
 
     async function loadLatestEspScan() {
       espStatusMsg.textContent = "Checking for latest ESP32-CAM capture...";
@@ -913,6 +963,7 @@
         const latest = data.latest;
         if (!latest || latest.source !== "ESP32-CAM") {
           espStatusMsg.textContent = "No ESP32-CAM capture found yet. Waiting for upload...";
+          espModalMeta.textContent = "No ESP32-CAM capture yet — waiting for device upload...";
           return;
         }
         espStatusMsg.textContent = `Latest: ${latest.image} (${latest.created_at})`;
@@ -926,12 +977,17 @@
         barAffected.style.width = `${Math.min(100, Number(latest.affected_percentage))}%`;
         barAffectedLabel.textContent = `Affected: ${pct}%`;
         barHealthyLabel.textContent = `Healthy: ${healthyPct}%`;
+        const procUrl = `${latest.processed_url}?t=${Date.now()}`;
         originalPreview.src = `${latest.original_url}?t=${Date.now()}`;
-        analyzedPreview.src = `${latest.processed_url}?t=${Date.now()}`;
+        analyzedPreview.src = procUrl;
+        espPreviewImg.src = procUrl;
+        espModalMeta.textContent = `${latest.image} • ${latest.created_at}`;
+        espModalBadge.innerHTML = `<strong style="color:var(--tomato-red);margin-right:8px;">${pct}%</strong><span class="severity-badge sev-${escapeHtml(latest.severity)}">${escapeHtml(latest.severity)}</span>`;
         resultsSection.classList.add("active");
         loadHistory(1);
       } catch (_) {
         espStatusMsg.textContent = "Could not reach server.";
+        espModalMeta.textContent = "Could not reach server.";
       }
     }
 
