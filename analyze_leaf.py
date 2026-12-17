@@ -87,8 +87,9 @@ def auto_white_balance(bgr: np.ndarray) -> np.ndarray:
 
 
 def normalize_lighting(bgr: np.ndarray) -> np.ndarray:
-    """Apply gentle auto white-balance + CLAHE on the LAB lightness channel."""
-    balanced = auto_white_balance(bgr)
+    """Reduce scanline/sensor noise, then apply gentle white-balance + CLAHE."""
+    denoised = cv2.bilateralFilter(bgr, d=5, sigmaColor=25, sigmaSpace=25)
+    balanced = auto_white_balance(denoised)
     lab = cv2.cvtColor(balanced, cv2.COLOR_BGR2LAB)
     l_chan, a_chan, b_chan = cv2.split(lab)
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
