@@ -1058,7 +1058,7 @@
     let activeKeyCode = null;
     window.addEventListener("keydown", (e) => {
       if (sourceSelect.value !== "esp32") return;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -1306,6 +1306,7 @@
     }
 
     sourceSelect.addEventListener("change", () => {
+      sourceSelect.blur();
       const isEsp = sourceSelect.value === "esp32";
       cpPanel.style.display = isEsp ? "none" : "block";
       esp32Panel.style.display = isEsp ? "block" : "none";
