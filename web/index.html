@@ -618,15 +618,23 @@
 
     <!-- Upload Card -->
     <section class="card">
-      <div class="card-title">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
-          <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
-        </svg>
-        Upload or Capture Tomato Leaf
+      <div class="card-title" style="justify-content:space-between; flex-wrap:wrap; gap:10px;">
+        <span style="display:inline-flex; align-items:center; gap:10px;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+            <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+          </svg>
+          Tomato Leaf Input Source
+        </span>
+
+        <select id="sourceSelect" aria-label="Select input source" style="padding:8px 14px; border-radius:12px; border:1px solid var(--border); background:var(--leaf-tint); color:var(--leaf-dark); font-weight:700; font-size:0.9rem; cursor:pointer;">
+          <option value="cp">Cellphone (CP) / Upload</option>
+          <option value="esp32">ESP32-CAM (Wi-Fi Device)</option>
+        </select>
       </div>
 
-      <div class="dropzone" id="dropzone">
+      <div id="cpPanel">
+        <div class="dropzone" id="dropzone">
         <div class="dropzone-icon">
           <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
             <rect width="18" height="18" x="3" y="3" rx="4"/>
@@ -692,6 +700,20 @@
       </div>
 
       <div class="error-box" id="errorBox"></div>
+      </div>
+
+      <div id="esp32Panel" style="display:none; padding:22px 18px; border:2px dashed #9ec5ae; border-radius:18px; background:linear-gradient(180deg, #f8fcf9 0%, #f2f9f4 100%); text-align:center;">
+        <h2 style="font-size:1.1rem; color:var(--leaf-dark); margin-bottom:6px;">ESP32-CAM Wi-Fi Mode Active</h2>
+        <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:14px;">
+          Point your ESP32-CAM at a tomato leaf. Captured photos are automatically sent to
+          <code style="background:#fff; padding:2px 6px; border-radius:6px; border:1px solid var(--border);">/api/esp32-upload</code>
+          and appear below.
+        </p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-leaf" id="fetchLatestEspBtn">Load Latest ESP32-CAM Scan</button>
+        </div>
+        <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
+      </div>
     </section>
 
     <!-- Results Card -->
@@ -875,7 +897,56 @@
     const nextPageBtn = document.getElementById("nextPageBtn");
     const espAutoRefresh = document.getElementById("espAutoRefresh");
     const refreshTableBtn = document.getElementById("refreshTableBtn");
+    const sourceSelect = document.getElementById("sourceSelect");
+    const cpPanel = document.getElementById("cpPanel");
+    const esp32Panel = document.getElementById("esp32Panel");
+    const fetchLatestEspBtn = document.getElementById("fetchLatestEspBtn");
+    const espStatusMsg = document.getElementById("espStatusMsg");
     let espTimer = null;
+
+    async function loadLatestEspScan() {
+      espStatusMsg.textContent = "Checking for latest ESP32-CAM capture...";
+      try {
+        const resp = await fetch("/api/latest");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const latest = data.latest;
+        if (!latest || latest.source !== "ESP32-CAM") {
+          espStatusMsg.textContent = "No ESP32-CAM capture found yet. Waiting for upload...";
+          return;
+        }
+        espStatusMsg.textContent = `Latest: ${latest.image} (${latest.created_at})`;
+        const pct = Number(latest.affected_percentage).toFixed(2);
+        const healthyPct = Math.max(0, 100 - Number(latest.affected_percentage)).toFixed(2);
+        resPercent.textContent = `${pct}%`;
+        resAffectedPx.textContent = Number(latest.affected_pixels).toLocaleString();
+        resTotalPx.textContent = Number(latest.total_leaf_pixels).toLocaleString();
+        resSeverity.textContent = latest.severity;
+        resSeverity.className = `severity-badge sev-${latest.severity}`;
+        barAffected.style.width = `${Math.min(100, Number(latest.affected_percentage))}%`;
+        barAffectedLabel.textContent = `Affected: ${pct}%`;
+        barHealthyLabel.textContent = `Healthy: ${healthyPct}%`;
+        originalPreview.src = `${latest.original_url}?t=${Date.now()}`;
+        analyzedPreview.src = `${latest.processed_url}?t=${Date.now()}`;
+        resultsSection.classList.add("active");
+        loadHistory(1);
+      } catch (_) {
+        espStatusMsg.textContent = "Could not reach server.";
+      }
+    }
+
+    fetchLatestEspBtn.addEventListener("click", loadLatestEspScan);
+
+    sourceSelect.addEventListener("change", () => {
+      const isEsp = sourceSelect.value === "esp32";
+      cpPanel.style.display = isEsp ? "none" : "block";
+      esp32Panel.style.display = isEsp ? "block" : "none";
+      if (isEsp) {
+        espAutoRefresh.checked = true;
+        espAutoRefresh.dispatchEvent(new Event("change"));
+        loadLatestEspScan();
+      }
+    });
 
     refreshTableBtn.addEventListener("click", () => loadHistory(currentPage));
     espAutoRefresh.addEventListener("change", () => {
