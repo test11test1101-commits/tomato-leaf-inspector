@@ -1041,7 +1041,7 @@
 
     async function triggerEspCapture() {
       espModalCaptureBtn.disabled = true;
-      espStatusMsg.textContent = "Sending capture command to ESP32-CAM...";
+      espStatusMsg.textContent = "Capturing & analyzing live frame...";
       espModalMeta.textContent = "Capturing & analyzing tomato leaf...";
       const prevName = lastEspImageName;
       try {
@@ -1049,6 +1049,27 @@
         if (!resp.ok) {
           const errData = await resp.json().catch(() => ({}));
           throw new Error(errData.error || `Capture command failed (HTTP ${resp.status}).`);
+        }
+        const capData = await resp.json();
+        if (capData.captured) {
+          const pct = Number(capData.affected_percentage).toFixed(2);
+          const healthyPct = Math.max(0, 100 - Number(capData.affected_percentage)).toFixed(2);
+          resPercent.textContent = `${pct}%`;
+          resAffectedPx.textContent = Number(capData.affected_pixels).toLocaleString();
+          resTotalPx.textContent = Number(capData.total_leaf_pixels).toLocaleString();
+          resSeverity.textContent = capData.severity;
+          resSeverity.className = `severity-badge sev-${capData.severity}`;
+          barAffected.style.width = `${Math.min(100, Number(capData.affected_percentage))}%`;
+          barAffectedLabel.textContent = `Affected: ${pct}%`;
+          barHealthyLabel.textContent = `Healthy: ${healthyPct}%`;
+          originalPreview.src = capData.original_data_url;
+          analyzedPreview.src = capData.output_data_url;
+          lastEspImageName = capData.image;
+          espStatusMsg.textContent = `Captured: ${capData.image} (${pct}% ${capData.severity})`;
+          resultsSection.classList.add("active");
+          loadHistory(1);
+          stopEspModal();
+          return;
         }
 
         for (let i = 0; i < 15; i++) {

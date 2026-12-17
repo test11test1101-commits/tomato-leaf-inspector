@@ -750,6 +750,53 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/esp32-capture":
+            if _LATEST_PREVIEW_JPEG is not None:
+                UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+                saved_name = f"esp32cam_{int(time.time())}.jpg"
+                upload_path = UPLOAD_DIR / saved_name
+                upload_path.write_bytes(_LATEST_PREVIEW_JPEG)
+                try:
+                    res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)
+                except Exception as exc:
+                    self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
+                    return
+
+                orig_blob = _encode_for_db(upload_path) if _tidb_configured() else None
+                proc_blob = _encode_for_db(res.output_image_path) if _tidb_configured() else None
+                save_result(
+                    {
+                        "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "source": "ESP32-CAM",
+                        "image": upload_path.name,
+                        "total_leaf_pixels": res.total_leaf_pixels,
+                        "healthy_pixels": res.healthy_pixels,
+                        "affected_pixels": res.affected_pixels,
+                        "affected_percentage": f"{res.affected_percentage:.2f}",
+                        "severity": res.severity,
+                        "output_image": res.output_image_path.name,
+                    },
+                    original_blob=orig_blob,
+                    processed_blob=proc_blob,
+                )
+                orig_b64 = base64.b64encode(upload_path.read_bytes()).decode("ascii")
+                proc_b64 = base64.b64encode(res.output_image_path.read_bytes()).decode("ascii")
+                self.send_json(
+                    HTTPStatus.OK,
+                    {
+                        "captured": True,
+                        "image": upload_path.name,
+                        "source": "ESP32-CAM",
+                        "total_leaf_pixels": res.total_leaf_pixels,
+                        "healthy_pixels": res.healthy_pixels,
+                        "affected_pixels": res.affected_pixels,
+                        "affected_percentage": round(res.affected_percentage, 2),
+                        "severity": res.severity,
+                        "original_data_url": f"data:image/jpeg;base64,{orig_b64}",
+                        "output_data_url": f"data:image/png;base64,{proc_b64}",
+                    },
+                )
+                return
+
             set_esp32_capture(True)
             self.send_json(HTTPStatus.OK, {"capture": True})
             return
