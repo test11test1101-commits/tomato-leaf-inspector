@@ -877,8 +877,9 @@
         <span>ESP32-CAM Live Capture Preview</span>
         <button type="button" id="closeEspPreviewBtn" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--leaf-dark);">&times;</button>
       </div>
-      <div class="camera-video-wrap" style="background:#111; text-align:center;">
-        <img id="espPreviewImg" alt="Live ESP32-CAM capture" style="width:100%; max-height:60vh; object-fit:contain; display:block;" />
+      <div class="camera-video-wrap" style="background:#111; text-align:center; min-height:220px; display:flex; align-items:center; justify-content:center;">
+        <span id="espPreviewPlaceholder" style="color:#9ca3af; font-size:0.92rem; padding:24px;">Waiting for ESP32-CAM live stream...</span>
+        <img id="espPreviewImg" alt="Live ESP32-CAM capture" style="width:100%; max-height:60vh; object-fit:contain; display:none;" />
       </div>
       <div style="padding:12px 18px; background:#f9fbf9; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.88rem;">
         <span id="espModalMeta" style="color:var(--text-muted);">Waiting for ESP32-CAM upload...</span>
@@ -935,6 +936,7 @@
     const closeEspModalBtn = document.getElementById("closeEspModalBtn");
     const espModalCaptureBtn = document.getElementById("espModalCaptureBtn");
     const espPreviewImg = document.getElementById("espPreviewImg");
+    const espPreviewPlaceholder = document.getElementById("espPreviewPlaceholder");
     const espModalMeta = document.getElementById("espModalMeta");
     const espModalBadge = document.getElementById("espModalBadge");
     const espLedBtn = document.getElementById("espLedBtn");
@@ -1025,6 +1027,8 @@
       const probe = new Image();
       probe.onload = () => {
         espPreviewImg.src = probe.src;
+        espPreviewImg.style.display = "block";
+        espPreviewPlaceholder.style.display = "none";
         if (!espModalCaptureBtn.disabled) {
           espModalMeta.textContent = "Live View active — aim at tomato leaf, then click Capture & Analyze.";
         }
@@ -1042,7 +1046,10 @@
       const prevName = lastEspImageName;
       try {
         const resp = await fetch("/api/esp32-capture", { method: "POST" });
-        if (!resp.ok) throw new Error("Failed to send capture command.");
+        if (!resp.ok) {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData.error || `Capture command failed (HTTP ${resp.status}).`);
+        }
 
         for (let i = 0; i < 15; i++) {
           await new Promise((r) => setTimeout(r, 1500));
@@ -1070,6 +1077,8 @@
 
     openEspPreviewBtn.addEventListener("click", () => {
       espModalBadge.innerHTML = "";
+      espPreviewImg.style.display = "none";
+      espPreviewPlaceholder.style.display = "block";
       espModalMeta.textContent = "Starting ESP32-CAM live view...";
       espPreviewModal.classList.add("active");
       refreshEspLiveFrame();
