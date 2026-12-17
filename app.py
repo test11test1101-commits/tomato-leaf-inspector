@@ -368,6 +368,30 @@ def init_tidb_table() -> None:
     _TIDB_INITIALIZED = True
 
 
+def _clean_esp32_frame(frame_bytes: bytes, flip: bool) -> bytes:
+    """Remove horizontal OV2640 scanlines/banding and optionally rotate 180 degrees."""
+    import cv2
+    import numpy as np
+
+    arr = np.frombuffer(frame_bytes, dtype=np.uint8)
+    img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+    if img is None:
+        return frame_bytes
+
+    if flip:
+        img = cv2.rotate(img, cv2.ROTATE_180)
+
+    # Row-wise high-pass de-striping + light bilateral smoothing
+    img_f = img.astype(np.float32)
+    row_means = img_f.mean(axis=1, keepdims=True)
+    smooth_means = cv2.GaussianBlur(row_means, (1, 15), 0)
+    destriped = np.clip(img_f - (row_means - smooth_means), 0, 255).astype(np.uint8)
+    destriped = cv2.bilateralFilter(destriped, d=5, sigmaColor=20, sigmaSpace=20)
+
+    ok, buf = cv2.imencode(".jpg", destriped, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return buf.tobytes() if ok else frame_bytes
+
+
 def _encode_for_db(file_path: Path, max_dim: int = 900) -> bytes:
     """Compress image to JPEG bytes (max 900px) for fast TiDB BLOB storage."""
     import cv2
@@ -734,18 +758,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty preview frame."})
                 return
             frame_bytes = self.rfile.read(content_length)
-            if get_esp32_flip():
-                import cv2
-                import numpy as np
-
-                arr = np.frombuffer(frame_bytes, dtype=np.uint8)
-                img_cv = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-                if img_cv is not None:
-                    img_cv = cv2.rotate(img_cv, cv2.ROTATE_180)
-                    ok, buf = cv2.imencode(".jpg", img_cv, [cv2.IMWRITE_JPEG_QUALITY, 75])
-                    if ok:
-                        frame_bytes = buf.tobytes()
-            _LATEST_PREVIEW_JPEG = frame_bytes
+            _LATEST_PREVIEW_JPEG = _clean_esp32_frame(frame_bytes, flip=get_esp32_flip())
             self.send_json(HTTPStatus.OK, {"ok": True})
             return
 
@@ -821,15 +834,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
             saved_name = f"esp32cam_{int(time.time())}.jpg"
             upload_path = UPLOAD_DIR / saved_name
-            upload_path.write_bytes(img_bytes)
-
-            if get_esp32_flip():
-                import cv2
-
-                img_cv = cv2.imread(str(upload_path))
-                if img_cv is not None:
-                    img_cv = cv2.rotate(img_cv, cv2.ROTATE_180)
-                    cv2.imwrite(str(upload_path), img_cv)
+            upload_path.write_bytes(_clean_esp32_frame(img_bytes, flip=get_esp32_flip()))
 
             try:
                 res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)
