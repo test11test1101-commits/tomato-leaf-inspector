@@ -756,7 +756,7 @@
 
     <!-- Saved Results -->
     <section class="card">
-      <div class="card-title" style="justify-content:space-between;">
+      <div class="card-title" style="justify-content:space-between; flex-wrap:wrap; gap:10px;">
         <span style="display:inline-flex;align-items:center;gap:10px;">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2d6a4f" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10"/>
@@ -764,6 +764,13 @@
           </svg>
           Saved Results <span id="historyCount" style="font-weight:500;font-size:0.9rem;color:var(--text-muted);">(0 total)</span>
         </span>
+        <div style="display:inline-flex; align-items:center; gap:12px; font-size:0.84rem; font-weight:500;">
+          <label class="toggle-label" style="font-size:0.84rem;">
+            <input type="checkbox" id="espAutoRefresh" />
+            <span>Auto-refresh ESP32-CAM</span>
+          </label>
+          <button type="button" class="page-btn" id="refreshTableBtn">Refresh</button>
+        </div>
       </div>
 
       <div class="table-wrap">
@@ -866,6 +873,21 @@
     const pageInfo = document.getElementById("pageInfo");
     const prevPageBtn = document.getElementById("prevPageBtn");
     const nextPageBtn = document.getElementById("nextPageBtn");
+    const espAutoRefresh = document.getElementById("espAutoRefresh");
+    const refreshTableBtn = document.getElementById("refreshTableBtn");
+    let espTimer = null;
+
+    refreshTableBtn.addEventListener("click", () => loadHistory(currentPage));
+    espAutoRefresh.addEventListener("change", () => {
+      if (espTimer) {
+        clearInterval(espTimer);
+        espTimer = null;
+      }
+      if (espAutoRefresh.checked) {
+        loadHistory(1);
+        espTimer = setInterval(() => loadHistory(1), 5000);
+      }
+    });
     const openInactivateBtn = document.getElementById("openInactivateBtn");
     const inactivateModal = document.getElementById("inactivateModal");
     const cancelInactivateBtn = document.getElementById("cancelInactivateBtn");

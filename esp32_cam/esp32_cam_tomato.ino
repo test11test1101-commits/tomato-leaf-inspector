@@ -1,0 +1,171 @@
+/*
+ * ESP32-CAM Tomato Leaf Capture & Wi-Fi Uploader
+ * Board: AI-Thinker ESP32-CAM (Arduino IDE + C++)
+ *
+ * 1. Connects to your 2.4 GHz smartphone hotspot.
+ * 2. Captures a JPEG photo of a tomato leaf (on trigger button press or interval).
+ * 3. Sends the JPEG via HTTP/HTTPS POST to your Python/Render server (/api/esp32-upload).
+ */
+
+#include "esp_camera.h"
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+
+// ===== 1. Wi-Fi (Smartphone Hotspot - must be 2.4 GHz) =====
+const char* WIFI_SSID = "YOUR_HOTSPOT_NAME";
+const char* WIFI_PASS = "YOUR_HOTSPOT_PASSWORD";
+
+// ===== 2. Server Upload Endpoint =====
+// For Render (HTTPS):
+const char* SERVER_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-upload";
+// For local laptop testing (HTTP), replace with your laptop's hotspot IP:
+// const char* SERVER_URL = "http://192.168.43.100:9090/api/esp32-upload";
+
+// ===== 3. Capture Trigger Settings =====
+// Connect a push button between GPIO 13 and GND (optional), or set AUTO_CAPTURE_MS > 0.
+#define TRIGGER_PIN 13
+#define FLASH_LED_PIN 4
+const unsigned long AUTO_CAPTURE_MS = 15000;  // Auto-capture every 15s (set 0 for button-only)
+unsigned long lastCaptureTime = 0;
+
+// AI-Thinker ESP32-CAM Pinout
+#define PWDN_GPIO_NUM     32
+#define RESET_GPIO_NUM    -1
+#define XCLK_GPIO_NUM      0
+#define SIOD_GPIO_NUM     26
+#define SIOC_GPIO_NUM     27
+#define Y9_GPIO_NUM       35
+#define Y8_GPIO_NUM       34
+#define Y7_GPIO_NUM       39
+#define Y6_GPIO_NUM       36
+#define Y5_GPIO_NUM       21
+#define Y4_GPIO_NUM       19
+#define Y3_GPIO_NUM       18
+#define Y2_GPIO_NUM        5
+#define VSYNC_GPIO_NUM    25
+#define HREF_GPIO_NUM     23
+#define PCLK_GPIO_NUM     22
+
+bool initCamera() {
+  camera_config_t config;
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = Y2_GPIO_NUM;
+  config.pin_d1 = Y3_GPIO_NUM;
+  config.pin_d2 = Y4_GPIO_NUM;
+  config.pin_d3 = Y5_GPIO_NUM;
+  config.pin_d4 = Y6_GPIO_NUM;
+  config.pin_d5 = Y7_GPIO_NUM;
+  config.pin_d6 = Y8_GPIO_NUM;
+  config.pin_d7 = Y9_GPIO_NUM;
+  config.pin_xclk = XCLK_GPIO_NUM;
+  config.pin_pclk = PCLK_GPIO_NUM;
+  config.pin_vsync = VSYNC_GPIO_NUM;
+  config.pin_href = HREF_GPIO_NUM;
+  config.pin_sccb_sda = SIOD_GPIO_NUM;
+  config.pin_sccb_scl = SIOC_GPIO_NUM;
+  config.pin_pwdn = PWDN_GPIO_NUM;
+  config.pin_reset = RESET_GPIO_NUM;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_JPEG;
+
+  if (psramFound()) {
+    config.frame_size = FRAMESIZE_SVGA;  // 800x600 for crisp leaf detail
+    config.jpeg_quality = 12;
+    config.fb_count = 2;
+  } else {
+    config.frame_size = FRAMESIZE_VGA;   // 640x480
+    config.jpeg_quality = 14;
+    config.fb_count = 1;
+  }
+
+  esp_err_t err = esp_camera_init(&config);
+  if (err != ESP_OK) {
+    Serial.printf("Camera init failed: 0x%x\n", err);
+    return false;
+  }
+  return true;
+}
+
+void connectWiFi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  Serial.print("Connecting to hotspot");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.printf("\nConnected! IP: %s\n", WiFi.localIP().toString().c_str());
+}
+
+void captureAndSend() {
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWiFi();
+  }
+
+  // Discard one stale frame so exposure adjusts cleanly
+  camera_fb_t* stale = esp_camera_fb_get();
+  if (stale) esp_camera_fb_return(stale);
+
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) {
+    Serial.println("Camera capture failed!");
+    return;
+  }
+
+  Serial.printf("Captured %u bytes, uploading...\n", fb->len);
+
+  HTTPClient http;
+  WiFiClientSecure secureClient;
+  WiFiClient plainClient;
+
+  bool isHttps = String(SERVER_URL).startsWith("https://");
+  if (isHttps) {
+    secureClient.setInsecure();  // Allow Render TLS without embedding root CA
+    http.begin(secureClient, SERVER_URL);
+  } else {
+    http.begin(plainClient, SERVER_URL);
+  }
+
+  http.addHeader("Content-Type", "image/jpeg");
+  http.setTimeout(20000);
+  int httpCode = http.POST(fb->buf, fb->len);
+
+  if (httpCode > 0) {
+    Serial.printf("Server HTTP %d: %s\n", httpCode, http.getString().c_str());
+  } else {
+    Serial.printf("Upload failed: %s\n", http.errorToString(httpCode).c_str());
+  }
+
+  http.end();
+  esp_camera_fb_return(fb);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(TRIGGER_PIN, INPUT_PULLUP);
+  pinMode(FLASH_LED_PIN, OUTPUT);
+  digitalWrite(FLASH_LED_PIN, LOW);
+
+  if (!initCamera()) {
+    Serial.println("Halting due to camera error.");
+    while (true) delay(1000);
+  }
+
+  connectWiFi();
+  captureAndSend();
+  lastCaptureTime = millis();
+}
+
+void loop() {
+  bool buttonPressed = (digitalRead(TRIGGER_PIN) == LOW);
+  bool autoDue = (AUTO_CAPTURE_MS > 0) && (millis() - lastCaptureTime >= AUTO_CAPTURE_MS);
+
+  if (buttonPressed || autoDue) {
+    captureAndSend();
+    lastCaptureTime = millis();
+    if (buttonPressed) delay(400);  // Simple debounce
+  }
+  delay(50);
+}

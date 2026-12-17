@@ -454,6 +454,12 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, read_history(page=page, per_page=per_page))
             return
 
+        if path == "/api/latest":
+            hist = read_history(page=1, per_page=1)
+            latest = hist["items"][0] if hist["items"] else None
+            self.send_json(HTTPStatus.OK, {"latest": latest})
+            return
+
         if path.startswith("/output/"):
             rel_name = Path(path.removeprefix("/output/")).name
             local_file = OUTPUT_DIR / rel_name
@@ -515,6 +521,65 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 {"error": "Site is currently under maintenance."},
             )
             return
+
+        if path == "/api/esp32-upload":
+            content_type = self.headers.get("Content-Type", "")
+            content_length = int(self.headers.get("Content-Length", "0"))
+            if content_length <= 0:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty image payload."})
+                return
+
+            body = self.rfile.read(content_length)
+            if "multipart/form-data" in content_type:
+                _, files = parse_multipart(content_type, body)
+                if "image" not in files:
+                    self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing 'image' field."})
+                    return
+                _, img_bytes = files["image"]
+            else:
+                img_bytes = body
+
+            UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            saved_name = f"esp32cam_{int(time.time())}.jpg"
+            upload_path = UPLOAD_DIR / saved_name
+            upload_path.write_bytes(img_bytes)
+
+            try:
+                res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)
+            except Exception as exc:
+                self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
+                return
+
+            orig_blob = _encode_for_db(upload_path) if _tidb_configured() else None
+            proc_blob = _encode_for_db(res.output_image_path) if _tidb_configured() else None
+            save_result(
+                {
+                    "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "source": "ESP32-CAM",
+                    "image": upload_path.name,
+                    "total_leaf_pixels": res.total_leaf_pixels,
+                    "healthy_pixels": res.healthy_pixels,
+                    "affected_pixels": res.affected_pixels,
+                    "affected_percentage": f"{res.affected_percentage:.2f}",
+                    "severity": res.severity,
+                    "output_image": res.output_image_path.name,
+                },
+                original_blob=orig_blob,
+                processed_blob=proc_blob,
+            )
+            self.send_json(
+                HTTPStatus.OK,
+                {
+                    "image": upload_path.name,
+                    "source": "ESP32-CAM",
+                    "total_leaf_pixels": res.total_leaf_pixels,
+                    "affected_pixels": res.affected_pixels,
+                    "affected_percentage": round(res.affected_percentage, 2),
+                    "severity": res.severity,
+                },
+            )
+            return
+
         if path != "/api/analyze":
             self.send_error(HTTPStatus.NOT_FOUND, "Not found")
             return
