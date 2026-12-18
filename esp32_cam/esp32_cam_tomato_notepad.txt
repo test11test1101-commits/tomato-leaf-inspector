@@ -311,12 +311,6 @@ void driveMotors(const String& dir, int speed) {
   } else if (dir == "backward") {
     digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
     digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
-  } else if (dir == "left") {
-    digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
-    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
-  } else if (dir == "right") {
-    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
-    digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
   } else {
     stopMotors();
   }

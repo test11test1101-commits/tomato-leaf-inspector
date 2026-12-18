@@ -726,18 +726,12 @@
             Robot Controller
           </div>
           <p style="font-size:0.8rem; color:var(--text-muted); margin-bottom:12px;">
-            Tap once = 1 step &bull; Long press (hold) = Run faster &bull; Keys: <strong>W A S D</strong> or <strong>Arrows</strong> (<strong>Space</strong> = Stop)
+            Tap once = 1 step &bull; Long press (hold) = Run faster &bull; Keys: <strong>W / &uarr;</strong> Forward, <strong>S / &darr;</strong> Backward (<strong>Space</strong> = Stop)
           </p>
-          <div style="display:grid; grid-template-columns:repeat(3, 76px); gap:8px; justify-content:center; user-select:none; touch-action:manipulation;">
-            <div></div>
-            <button type="button" class="btn btn-leaf dpad-btn" data-dir="forward" style="padding:12px 0; font-size:1.1rem;" title="Forward">&#9650;</button>
-            <div></div>
-            <button type="button" class="btn btn-leaf dpad-btn" data-dir="left" style="padding:12px 0; font-size:1.1rem;" title="Left">&#9664;</button>
-            <button type="button" class="btn btn-tomato" id="dpadStopBtn" style="padding:12px 0; font-size:0.9rem;" title="Stop">&#9632;</button>
-            <button type="button" class="btn btn-leaf dpad-btn" data-dir="right" style="padding:12px 0; font-size:1.1rem;" title="Right">&#9654;</button>
-            <div></div>
-            <button type="button" class="btn btn-leaf dpad-btn" data-dir="backward" style="padding:12px 0; font-size:1.1rem;" title="Backward">&#9660;</button>
-            <div></div>
+          <div style="display:flex; flex-direction:column; align-items:center; gap:8px; user-select:none; touch-action:manipulation;">
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="forward" style="width:150px; padding:12px 0; font-size:1rem;" title="Forward">&#9650; Forward</button>
+            <button type="button" class="btn btn-tomato" id="dpadStopBtn" style="width:150px; padding:10px 0; font-size:0.9rem;" title="Stop">&#9632; Stop</button>
+            <button type="button" class="btn btn-leaf dpad-btn" data-dir="backward" style="width:150px; padding:12px 0; font-size:1rem;" title="Backward">&#9660; Backward</button>
           </div>
           <p id="robotStatusMsg" style="font-size:0.82rem; color:var(--leaf-dark); font-weight:600; margin-top:10px;">
             Motor: Stopped
@@ -1049,10 +1043,6 @@
       KeyW: "forward",
       ArrowDown: "backward",
       KeyS: "backward",
-      ArrowLeft: "left",
-      KeyA: "left",
-      ArrowRight: "right",
-      KeyD: "right",
     };
 
     let activeKeyCode = null;

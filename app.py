@@ -798,7 +798,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 return
             direction = str(payload.get("dir", "stop")).strip().lower()
             mode = str(payload.get("mode", "step")).strip().lower()
-            if direction not in {"forward", "backward", "left", "right", "stop"}:
+            if direction not in {"forward", "backward", "stop"}:
                 self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid direction."})
                 return
             if mode not in {"step", "hold", "stop"}:
