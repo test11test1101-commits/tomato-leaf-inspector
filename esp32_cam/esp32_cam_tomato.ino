@@ -387,12 +387,14 @@ void pollRobotCommand() {
   if (mode == "step") {
     if (seq != lastHandledSeq) {
       lastHandledSeq = seq;
+      Serial.printf("Robot STEP: dir=%s speed=%d\n", dir.c_str(), speed);
       driveMotors(dir, speed);
       delay(STEP_DURATION_MS);
       stopMotors();
     }
   } else if (mode == "hold") {
     lastHandledSeq = seq;
+    Serial.printf("Robot HOLD: dir=%s speed=%d\n", dir.c_str(), speed);
     driveMotors(dir, speed);
   }
 }
