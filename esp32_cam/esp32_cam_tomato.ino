@@ -18,25 +18,35 @@
 const char* WIFI_SSID = "TECNO SPARK 30C";
 const char* WIFI_PASS = "connectko";
 
-// ===== 2. Server Upload & LED Control Endpoints =====
+// ===== 2. Server Upload, LED & Robot Control Endpoints =====
 // For Render (HTTPS):
 const char* SERVER_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-upload";
 const char* LED_STATUS_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-led";
 const char* PREVIEW_URL = "https://tomato-leaf-inspector.onrender.com/api/esp32-preview";
-// For local laptop testing (HTTP), replace with your laptop's hotspot IP:
-// const char* SERVER_URL = "http://192.168.43.100:9090/api/esp32-upload";
-// const char* LED_STATUS_URL = "http://192.168.43.100:9090/api/esp32-led";
-// const char* PREVIEW_URL = "http://192.168.43.100:9090/api/esp32-preview";
+const char* ROBOT_CMD_URL = "https://tomato-leaf-inspector.onrender.com/api/robot-cmd";
+// For local laptop/PC testing (HTTP), replace with your PC's hotspot IP:
+// const char* SERVER_URL = "http://10.41.239.149:9090/api/esp32-upload";
+// const char* LED_STATUS_URL = "http://10.41.239.149:9090/api/esp32-led";
+// const char* PREVIEW_URL = "http://10.41.239.149:9090/api/esp32-preview";
+// const char* ROBOT_CMD_URL = "http://10.41.239.149:9090/api/robot-cmd";
 
-// ===== 3. Capture & LED Settings =====
-// Connect a push button between GPIO 13 and GND (optional), or set AUTO_CAPTURE_MS > 0.
-#define TRIGGER_PIN 13
+// ===== 3. Capture, LED & Motor Driver (L298N) Pins =====
 #define FLASH_LED_PIN 4
-#define USE_FLASH_ON_CAPTURE false  // true = flash briefly on capture even if web LED is OFF
-const unsigned long AUTO_CAPTURE_MS = 0;      // 0 = capture only when Capture button is clicked (or GPIO 13 pressed)
-const unsigned long LED_POLL_MS = 2000;       // Poll web Capture & LED buttons every 2s
+#define ENA_PIN 2    // Connect EN_A and EN_B to GPIO 2 (or 5V)
+#define IN1_PIN 12   // L298N pin 1
+#define IN2_PIN 13   // L298N pin 2
+#define IN3_PIN 15   // L298N pin 3
+#define IN4_PIN 14   // L298N pin 4
+
+#define USE_FLASH_ON_CAPTURE false
+const unsigned long AUTO_CAPTURE_MS = 0;      // 0 = capture only when Capture button is clicked
+const unsigned long LED_POLL_MS = 1500;       // Poll web Capture, Live Preview & LED every 1.5s
+const unsigned long ROBOT_POLL_MS = 180;      // Poll Robot D-Pad / WASD controller every 180ms
+const unsigned long STEP_DURATION_MS = 250;   // 1-tap step duration
 unsigned long lastCaptureTime = 0;
 unsigned long lastLedPollTime = 0;
+unsigned long lastRobotPollTime = 0;
+long lastHandledSeq = -1;
 bool webLedOn = false;
 bool previewActive = false;
 
@@ -283,12 +293,122 @@ void captureAndSend() {
   free(imgCopy);
 }
 
+void stopMotors() {
+  analogWrite(ENA_PIN, 0);
+  digitalWrite(IN1_PIN, LOW);
+  digitalWrite(IN2_PIN, LOW);
+  digitalWrite(IN3_PIN, LOW);
+  digitalWrite(IN4_PIN, LOW);
+}
+
+void driveMotors(const String& dir, int speed) {
+  speed = constrain(speed, 0, 255);
+  analogWrite(ENA_PIN, speed);
+
+  if (dir == "forward") {
+    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
+    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+  } else if (dir == "backward") {
+    digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
+    digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
+  } else if (dir == "left") {
+    digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
+    digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+  } else if (dir == "right") {
+    digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
+    digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
+  } else {
+    stopMotors();
+  }
+}
+
+String extractJsonString(const String& json, const char* key) {
+  String pattern = String("\"") + key + "\": \"";
+  int start = json.indexOf(pattern);
+  if (start < 0) {
+    pattern = String("\"") + key + "\":\"";
+    start = json.indexOf(pattern);
+  }
+  if (start < 0) return "";
+  start += pattern.length();
+  int end = json.indexOf("\"", start);
+  return (end > start) ? json.substring(start, end) : "";
+}
+
+long extractJsonInt(const String& json, const char* key, long fallback) {
+  String pattern = String("\"") + key + "\":";
+  int start = json.indexOf(pattern);
+  if (start < 0) return fallback;
+  start += pattern.length();
+  while (start < (int)json.length() && json[start] == ' ') start++;
+  int end = start;
+  while (end < (int)json.length() && isDigit(json[end])) end++;
+  return (end > start) ? json.substring(start, end).toInt() : fallback;
+}
+
+void pollRobotCommand() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  HTTPClient http;
+  bool isHttps = String(ROBOT_CMD_URL).startsWith("https://");
+  int code = -1;
+  String body = "";
+
+  if (isHttps) {
+    WiFiClientSecure* sc = new WiFiClientSecure();
+    sc->setInsecure();
+    http.begin(*sc, ROBOT_CMD_URL);
+    http.setTimeout(3000);
+    code = http.GET();
+    if (code == 200) body = http.getString();
+    http.end();
+    delete sc;
+  } else {
+    WiFiClient pc;
+    http.begin(pc, ROBOT_CMD_URL);
+    http.setTimeout(3000);
+    code = http.GET();
+    if (code == 200) body = http.getString();
+    http.end();
+  }
+
+  if (code != 200) return;
+
+  String dir = extractJsonString(body, "dir");
+  String mode = extractJsonString(body, "mode");
+  int speed = (int)extractJsonInt(body, "speed", 150);
+  long seq = extractJsonInt(body, "seq", -1);
+
+  if (dir == "stop" || mode == "stop" || dir.length() == 0) {
+    stopMotors();
+    return;
+  }
+
+  if (mode == "step") {
+    if (seq != lastHandledSeq) {
+      lastHandledSeq = seq;
+      driveMotors(dir, speed);
+      delay(STEP_DURATION_MS);
+      stopMotors();
+    }
+  } else if (mode == "hold") {
+    lastHandledSeq = seq;
+    driveMotors(dir, speed);
+  }
+}
+
 void setup() {
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);  // Prevent brownout resets during Wi-Fi TX
   Serial.begin(115200);
-  pinMode(TRIGGER_PIN, INPUT_PULLUP);
   pinMode(FLASH_LED_PIN, OUTPUT);
   digitalWrite(FLASH_LED_PIN, LOW);
+
+  pinMode(ENA_PIN, OUTPUT);
+  pinMode(IN1_PIN, OUTPUT);
+  pinMode(IN2_PIN, OUTPUT);
+  pinMode(IN3_PIN, OUTPUT);
+  pinMode(IN4_PIN, OUTPUT);
+  stopMotors();
 
   if (!initCamera()) {
     Serial.println("Halting due to camera error.");
@@ -299,21 +419,24 @@ void setup() {
   syncLedFromServer();
   lastCaptureTime = millis();
   lastLedPollTime = millis();
+  lastRobotPollTime = millis();
 }
 
 void loop() {
+  if (millis() - lastRobotPollTime >= ROBOT_POLL_MS) {
+    pollRobotCommand();
+    lastRobotPollTime = millis();
+  }
+
   if (millis() - lastLedPollTime >= LED_POLL_MS) {
     syncLedFromServer();
     lastLedPollTime = millis();
   }
 
-  bool buttonPressed = (digitalRead(TRIGGER_PIN) == LOW);
   bool autoDue = (AUTO_CAPTURE_MS > 0) && (millis() - lastCaptureTime >= AUTO_CAPTURE_MS);
-
-  if (buttonPressed || autoDue) {
+  if (autoDue) {
     captureAndSend();
     lastCaptureTime = millis();
-    if (buttonPressed) delay(400);
   }
-  delay(50);
+  delay(10);
 }
