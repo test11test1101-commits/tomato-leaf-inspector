@@ -31,12 +31,14 @@ const char* ROBOT_CMD_URL = "https://tomato-leaf-inspector.onrender.com/api/robo
 // const char* ROBOT_CMD_URL = "http://10.41.239.149:9090/api/robot-cmd";
 
 // ===== 3. Capture, LED & Motor Driver (L298N) Pins =====
+// Matches Makerlab ESP32-CAM-V0.3 header: 5V, GND, 12, 13, 14, 15, 33, 2
 #define FLASH_LED_PIN 4
-#define ENA_PIN 2    // Connect EN_A and EN_B to GPIO 2 (or 5V)
-#define IN1_PIN 12   // L298N pin 1
-#define IN2_PIN 13   // L298N pin 2
-#define IN3_PIN 15   // L298N pin 3
-#define IN4_PIN 14   // L298N pin 4
+#define ENA_PIN 12   // L298N EN_A (or EN_B)
+#define IN1_PIN 13   // L298N pin 1 (or 4)
+#define IN2_PIN 14   // L298N pin 2 (or 3)
+#define IN3_PIN 15   // L298N pin 3 (or 2)
+#define IN4_PIN 33   // L298N pin 4 (or 1)
+#define ENB_PIN 2    // L298N EN_B (or EN_A)
 
 #define USE_FLASH_ON_CAPTURE false
 const unsigned long AUTO_CAPTURE_MS = 0;      // 0 = capture only when Capture button is clicked
@@ -295,6 +297,7 @@ void captureAndSend() {
 
 void stopMotors() {
   analogWrite(ENA_PIN, 0);
+  analogWrite(ENB_PIN, 0);
   digitalWrite(IN1_PIN, LOW);
   digitalWrite(IN2_PIN, LOW);
   digitalWrite(IN3_PIN, LOW);
@@ -304,13 +307,14 @@ void stopMotors() {
 void driveMotors(const String& dir, int speed) {
   speed = constrain(speed, 0, 255);
   analogWrite(ENA_PIN, speed);
+  analogWrite(ENB_PIN, speed);
 
   if (dir == "forward") {
-    digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
-    digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
-  } else if (dir == "backward") {
     digitalWrite(IN1_PIN, HIGH); digitalWrite(IN2_PIN, LOW);
     digitalWrite(IN3_PIN, HIGH); digitalWrite(IN4_PIN, LOW);
+  } else if (dir == "backward") {
+    digitalWrite(IN1_PIN, LOW); digitalWrite(IN2_PIN, HIGH);
+    digitalWrite(IN3_PIN, LOW); digitalWrite(IN4_PIN, HIGH);
   } else {
     stopMotors();
   }
@@ -400,6 +404,7 @@ void setup() {
   digitalWrite(FLASH_LED_PIN, LOW);
 
   pinMode(ENA_PIN, OUTPUT);
+  pinMode(ENB_PIN, OUTPUT);
   pinMode(IN1_PIN, OUTPUT);
   pinMode(IN2_PIN, OUTPUT);
   pinMode(IN3_PIN, OUTPUT);
