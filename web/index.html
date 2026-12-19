@@ -726,6 +726,10 @@
             <input type="checkbox" id="grabcutToggle" />
             <span>Refine edges with GrabCut (if AI segmentation is off)</span>
           </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="centerFocusToggle" checked />
+            <span><strong>Center-Focus Single Leaf</strong> &mdash; ignore background shadows &amp; edge objects</span>
+          </label>
         </div>
 
         <div style="display:flex; flex-direction:column; gap:4px; min-width:220px;">
@@ -897,9 +901,12 @@
         <span>ESP32-CAM Live Capture Preview</span>
         <button type="button" id="closeEspPreviewBtn" style="background:none;border:none;font-size:1.3rem;cursor:pointer;color:var(--leaf-dark);">&times;</button>
       </div>
-      <div class="camera-video-wrap" style="background:#111; text-align:center; min-height:220px; display:flex; align-items:center; justify-content:center;">
+      <div class="camera-video-wrap" style="background:#111; text-align:center; min-height:220px; display:flex; align-items:center; justify-content:center; position:relative;">
         <span id="espPreviewPlaceholder" style="color:#9ca3af; font-size:0.92rem; padding:24px;">Waiting for ESP32-CAM live stream...</span>
         <img id="espPreviewImg" alt="Live ESP32-CAM capture" style="width:100%; max-height:60vh; object-fit:contain; display:none;" />
+        <div id="espTargetBox" aria-hidden="true" style="display:none; position:absolute; left:22%; top:16%; width:56%; height:68%; border:2px dashed #00ffff; border-radius:14px; box-shadow:0 0 0 9999px rgba(0,0,0,0.22); pointer-events:none;">
+          <span style="position:absolute; bottom:-24px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.72); color:#00ffff; font-size:0.74rem; font-weight:600; padding:2px 8px; border-radius:999px; white-space:nowrap;">Place tomato leaf inside box</span>
+        </div>
       </div>
       <div style="padding:12px 18px; background:#f9fbf9; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; font-size:0.88rem;">
         <span id="espModalMeta" style="color:var(--text-muted);">Waiting for ESP32-CAM upload...</span>
@@ -923,6 +930,7 @@
     const galleryInput = document.getElementById("galleryInput");
     const aiToggle = document.getElementById("aiToggle");
     const grabcutToggle = document.getElementById("grabcutToggle");
+    const centerFocusToggle = document.getElementById("centerFocusToggle");
     const sensitivityRange = document.getElementById("sensitivityRange");
     const sensitivityValue = document.getElementById("sensitivityValue");
     const loading = document.getElementById("loading");
@@ -957,6 +965,7 @@
     const espModalCaptureBtn = document.getElementById("espModalCaptureBtn");
     const espPreviewImg = document.getElementById("espPreviewImg");
     const espPreviewPlaceholder = document.getElementById("espPreviewPlaceholder");
+    const espTargetBox = document.getElementById("espTargetBox");
     const espModalMeta = document.getElementById("espModalMeta");
     const espModalBadge = document.getElementById("espModalBadge");
     const espLedBtn = document.getElementById("espLedBtn");
@@ -1179,8 +1188,9 @@
         espPreviewImg.src = probe.src;
         espPreviewImg.style.display = "block";
         espPreviewPlaceholder.style.display = "none";
+        espTargetBox.style.display = centerFocusToggle.checked ? "block" : "none";
         if (!espModalCaptureBtn.disabled) {
-          espModalMeta.textContent = "Live View active — aim at tomato leaf, then click Capture & Analyze.";
+          espModalMeta.textContent = "Live View active — aim leaf inside the box, then click Capture & Analyze.";
         }
       };
       probe.src = `/api/esp32-preview?t=${Date.now()}`;
@@ -1201,6 +1211,7 @@
           body: JSON.stringify({
             ai: aiToggle.checked,
             grabcut: grabcutToggle.checked,
+            focus_center: centerFocusToggle.checked,
             sensitivity: Number(sensitivityRange.value),
           }),
         });
@@ -1257,6 +1268,7 @@
     openEspPreviewBtn.addEventListener("click", () => {
       espModalBadge.innerHTML = "";
       espPreviewImg.style.display = "none";
+      espTargetBox.style.display = "none";
       espPreviewPlaceholder.style.display = "block";
       espModalMeta.textContent = "Starting ESP32-CAM live view...";
       espPreviewModal.classList.add("active");
@@ -1487,6 +1499,7 @@
       formData.append("source", source);
       formData.append("ai", aiToggle.checked ? "1" : "0");
       formData.append("grabcut", grabcutToggle.checked ? "1" : "0");
+      formData.append("focus_center", centerFocusToggle.checked ? "1" : "0");
       formData.append("sensitivity", sensitivityRange.value);
 
       try {

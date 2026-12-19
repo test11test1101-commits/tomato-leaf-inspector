@@ -122,10 +122,56 @@ def fill_enclosed_holes(mask: np.ndarray, max_hole_ratio: float = 0.015) -> np.n
     return cv2.bitwise_or(mask, small_holes)
 
 
-def segment_leaf(bgr: np.ndarray, use_grabcut: bool = False) -> np.ndarray:
+def _filter_to_center_leaf(mask: np.ndarray) -> np.ndarray:
+    """Keep only the single main leaf contour closest to / overlapping the center ROI."""
+    h, w = mask.shape[:2]
+    x1, x2 = int(w * 0.22), int(w * 0.78)
+    y1, y2 = int(h * 0.16), int(h * 0.84)
+    center_roi = np.zeros((h, w), dtype=np.uint8)
+    center_roi[y1:y2, x1:x2] = 255
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return mask
+
+    cx_img, cy_img = w * 0.5, h * 0.5
+    best_contour = None
+    best_score = -1.0
+    for c in contours:
+        area = cv2.contourArea(c)
+        if area < 0.005 * (h * w):
+            continue
+        c_mask = np.zeros((h, w), dtype=np.uint8)
+        cv2.drawContours(c_mask, [c], -1, 255, thickness=cv2.FILLED)
+        overlap = int(np.count_nonzero(cv2.bitwise_and(c_mask, center_roi)))
+        if overlap == 0:
+            continue
+        m = cv2.moments(c)
+        if m["m00"] > 0:
+            cx, cy = m["m10"] / m["m00"], m["m01"] / m["m00"]
+        else:
+            cx, cy = cx_img, cy_img
+        dist_norm = np.hypot((cx - cx_img) / w, (cy - cy_img) / h)
+        score = overlap / (1.0 + 2.5 * dist_norm)
+        if score > best_score:
+            best_score = score
+            best_contour = c
+
+    if best_contour is None:
+        return mask
+
+    out = np.zeros((h, w), dtype=np.uint8)
+    cv2.drawContours(out, [best_contour], -1, 255, thickness=cv2.FILLED)
+    return cv2.bitwise_and(mask, out)
+
+
+def segment_leaf(
+    bgr: np.ndarray, use_grabcut: bool = False, focus_center: bool = False
+) -> np.ndarray:
     """
     Segment the foreground leaf (both green tissue and internal/edge lesions)
     while rejecting out-of-focus or non-leaf backgrounds.
+    When `focus_center=True`, keeps only the single main leaf inside the center guide area.
     Returns a binary uint8 mask (0 or 255).
     """
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
@@ -136,10 +182,15 @@ def segment_leaf(bgr: np.ndarray, use_grabcut: bool = False) -> np.ndarray:
     b_f, g_f, r_f = cv2.split(bgr.astype(np.float32))
     exg = (2.0 * g_f - r_f - b_f) / (r_f + g_f + b_f + 1e-6)
 
-    # 1. Seed with confident green leaf pixels
-    green_seed = (
-        (h >= 30) & (h <= 95) & (s >= 25) & (v >= 25) & ((a_chan < 124) | (exg > 0.02))
-    ).astype(np.uint8) * 255
+    # 1. Seed with confident green leaf pixels (stricter in center-focus farm mode)
+    if focus_center:
+        green_seed = (
+            (h >= 30) & (h <= 95) & (s >= 30) & (v >= 28) & ((a_chan < 123) & (exg > 0.03))
+        ).astype(np.uint8) * 255
+    else:
+        green_seed = (
+            (h >= 30) & (h <= 95) & (s >= 25) & (v >= 25) & ((a_chan < 124) | (exg > 0.02))
+        ).astype(np.uint8) * 255
 
     # Local sharpness map to help separate sharp foreground leaves from blurry bokeh
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -236,6 +287,8 @@ def segment_leaf(bgr: np.ndarray, use_grabcut: bool = False) -> np.ndarray:
 
     leaf_mask = cv2.morphologyEx(leaf_mask, cv2.MORPH_CLOSE, kernel_tiny)
     leaf_mask = fill_enclosed_holes(leaf_mask)
+    if focus_center:
+        leaf_mask = _filter_to_center_leaf(leaf_mask)
 
     if use_grabcut and np.count_nonzero(leaf_mask) > 0:
         gc_mask = np.full(bgr.shape[:2], cv2.GC_PR_BGD, dtype=np.uint8)
@@ -397,6 +450,7 @@ def analyze_image(
     use_grabcut: bool = False,
     use_ai: bool = False,
     sensitivity: float = 0.0,
+    focus_center: bool = False,
     max_dim: int = 1024,
 ) -> LeafAnalysisResult:
     raw = cv2.imread(str(image_path))
@@ -407,15 +461,18 @@ def analyze_image(
     normalized = normalize_lighting(resized)
 
     if use_ai and is_ai_available():
-        cv_mask = segment_leaf(normalized, use_grabcut=use_grabcut)
+        cv_mask = segment_leaf(normalized, use_grabcut=use_grabcut, focus_center=focus_center)
         try:
             ai_mask = segment_leaf_ai(resized)
-            leaf_mask = cv2.bitwise_or(ai_mask, cv_mask) if np.count_nonzero(ai_mask) > 0 else cv_mask
+            if np.count_nonzero(ai_mask) > 0:
+                leaf_mask = _filter_to_center_leaf(ai_mask) if focus_center else ai_mask
+            else:
+                leaf_mask = cv_mask
         except Exception as exc:
             print(f"AI segmentation unavailable, falling back to OpenCV: {exc}")
             leaf_mask = cv_mask
     else:
-        leaf_mask = segment_leaf(normalized, use_grabcut=use_grabcut)
+        leaf_mask = segment_leaf(normalized, use_grabcut=use_grabcut, focus_center=focus_center)
     affected_mask = detect_affected_areas(normalized, leaf_mask, sensitivity=sensitivity)
 
     total_px = int(np.count_nonzero(leaf_mask))

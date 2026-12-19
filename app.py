@@ -840,6 +840,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 payload = {}
             use_ai = bool(payload.get("ai", True))
             use_grabcut = bool(payload.get("grabcut", False))
+            focus_center = bool(payload.get("focus_center", True))
             try:
                 sensitivity = float(payload.get("sensitivity", 0.0) or 0.0)
             except (TypeError, ValueError):
@@ -857,6 +858,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                         use_grabcut=use_grabcut,
                         use_ai=use_ai,
                         sensitivity=sensitivity,
+                        focus_center=focus_center,
                     )
                 except Exception as exc:
                     self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
@@ -925,7 +927,13 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             upload_path.write_bytes(_clean_esp32_frame(img_bytes, flip=get_esp32_flip()))
 
             try:
-                res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)
+                res = analyze_image(
+                    upload_path,
+                    OUTPUT_DIR,
+                    use_grabcut=False,
+                    use_ai=False,
+                    focus_center=True,
+                )
             except Exception as exc:
                 self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
                 return
@@ -991,6 +999,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
 
         use_grabcut = fields.get("grabcut", "0") == "1"
         use_ai = fields.get("ai", "1") == "1"
+        focus_center = fields.get("focus_center", "0") == "1"
         try:
             sensitivity = float(fields.get("sensitivity", "0") or 0.0)
         except ValueError:
@@ -1002,6 +1011,7 @@ class LeafUIHandler(BaseHTTPRequestHandler):
                 use_grabcut=use_grabcut,
                 use_ai=use_ai,
                 sensitivity=sensitivity,
+                focus_center=focus_center,
             )
         except Exception as exc:
             self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
