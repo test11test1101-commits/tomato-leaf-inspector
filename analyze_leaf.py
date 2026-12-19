@@ -98,7 +98,7 @@ def normalize_lighting(bgr: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
 
 
-def fill_enclosed_holes(mask: np.ndarray, max_hole_ratio: float = 0.03) -> np.ndarray:
+def fill_enclosed_holes(mask: np.ndarray, max_hole_ratio: float = 0.015) -> np.ndarray:
     """
     Fill only small-to-medium interior lesion holes surrounded by foreground,
     ignoring large background pockets trapped between separate leaves.
@@ -175,34 +175,38 @@ def segment_leaf(bgr: np.ndarray, use_grabcut: bool = False) -> np.ndarray:
     if largest_area < 0.005 * img_area:
         return leaf_mask
 
-    # Keep primary leaf body (and other leaf fragments >= 2% of largest)
-    # without blindly filling huge background pockets trapped inside the outer contour.
+    # Keep smooth healthy leaf interiors inside the detected leaf boundary
     valid_contours = [c for c in contours if cv2.contourArea(c) >= 0.02 * largest_area]
     outer_poly = np.zeros(bgr.shape[:2], dtype=np.uint8)
     cv2.drawContours(outer_poly, valid_contours, -1, 255, thickness=cv2.FILLED)
-    leaf_mask = cv2.bitwise_and(seed_clean, outer_poly)
+    leaf_mask = cv2.bitwise_and(green_seed, outer_poly)
     leaf_mask = fill_enclosed_holes(leaf_mask)
 
-    # 2. Include sharp brown/yellow/purple edge lesions touching the green leaf,
-    # plus small-to-medium dark necrotic spots (30..800 px) so dark backgrounds aren't grabbed.
+    # 2. Include sharp brown/yellow/dark-purple edge lesions touching the green leaf.
+    # Area limits + dark-value check on purple prevent purplish/brown ESP32-CAM
+    # backgrounds, pots, and soil from being merged into the leaf mask.
+    green_area = max(1, int(np.count_nonzero(leaf_mask)))
+    max_edge_lesion_area = min(4000, max(500, int(green_area * 0.08)))
+
     lesion_cand = (
         (leaf_mask == 0)
         & is_sharp
         & (
-            ((h <= 34) & (s >= 28) & (v >= 40))
-            | ((h >= 120) & (s >= 20) & (v >= 20))
+            ((h <= 34) & (s >= 38) & (v >= 45))
+            | ((h >= 120) & (s >= 28) & (v >= 20) & (v <= 105))
         )
     ).astype(np.uint8) * 255
     lesion_cand = cv2.morphologyEx(lesion_cand, cv2.MORPH_OPEN, kernel_tiny)
     touch_zone = cv2.dilate(leaf_mask, kernel_tiny, iterations=1)
     num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(lesion_cand)
     for lbl in range(1, num_labels):
-        if stats[lbl, cv2.CC_STAT_AREA] >= 120:
+        area = stats[lbl, cv2.CC_STAT_AREA]
+        if 120 <= area <= max_edge_lesion_area:
             comp_mask = labels == lbl
             if np.any((touch_zone > 0) & comp_mask):
                 leaf_mask[comp_mask] = 255
 
-    dark_spot_cand = ((leaf_mask == 0) & is_sharp & (v < 55)).astype(np.uint8) * 255
+    dark_spot_cand = ((leaf_mask == 0) & is_sharp & (v < 40)).astype(np.uint8) * 255
     touch_zone = cv2.dilate(leaf_mask, kernel_tiny, iterations=1)
     num_d, labels_d, stats_d, _ = cv2.connectedComponentsWithStats(dark_spot_cand)
     for lbl in range(1, num_d):
@@ -322,8 +326,13 @@ def detect_affected_areas(
     # Visibly affected tissue inside leaf:
     # 1. Yellow / orange / brown lesions
     yellow_brown = (h <= hue_cut) & (s >= 28) & (v >= 25)
-    # 2. Dark / purplish necrotic spots
-    dark_necrotic = (v < dark_cut) | ((h >= 120) & (s >= 20))
+    # 2. Dark / purplish necrotic spots (skip healthy green leaves that are simply in shadow)
+    in_shadow_green = (h >= 30) & (h <= 95) & (exg > 0.03) & (v >= 22)
+    dark_necrotic = (
+        (v < 28)
+        | ((v < dark_cut) & (~in_shadow_green))
+        | ((h >= 120) & (s >= 28) & (v <= 115))
+    )
     # 3. Specular water-droplet glints (pure bright white & low saturation) are excluded
     specular_glint = (s < 25) & (v > 215)
 
