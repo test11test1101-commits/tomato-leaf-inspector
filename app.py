@@ -832,13 +832,32 @@ class LeafUIHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/esp32-capture":
+            content_length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(content_length) if content_length > 0 else b"{}"
+            try:
+                payload = json.loads(raw.decode("utf-8")) if raw else {}
+            except Exception:
+                payload = {}
+            use_ai = bool(payload.get("ai", True))
+            use_grabcut = bool(payload.get("grabcut", False))
+            try:
+                sensitivity = float(payload.get("sensitivity", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                sensitivity = 0.0
+
             if _LATEST_PREVIEW_JPEG is not None:
                 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
                 saved_name = f"esp32cam_{int(time.time())}.jpg"
                 upload_path = UPLOAD_DIR / saved_name
                 upload_path.write_bytes(_LATEST_PREVIEW_JPEG)
                 try:
-                    res = analyze_image(upload_path, OUTPUT_DIR, use_grabcut=False, use_ai=False)
+                    res = analyze_image(
+                        upload_path,
+                        OUTPUT_DIR,
+                        use_grabcut=use_grabcut,
+                        use_ai=use_ai,
+                        sensitivity=sensitivity,
+                    )
                 except Exception as exc:
                     self.send_json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(exc)})
                     return

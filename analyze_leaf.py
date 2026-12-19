@@ -407,9 +407,13 @@ def analyze_image(
     normalized = normalize_lighting(resized)
 
     if use_ai and is_ai_available():
-        ai_mask = segment_leaf_ai(resized)
         cv_mask = segment_leaf(normalized, use_grabcut=use_grabcut)
-        leaf_mask = cv2.bitwise_or(ai_mask, cv_mask) if np.count_nonzero(ai_mask) > 0 else cv_mask
+        try:
+            ai_mask = segment_leaf_ai(resized)
+            leaf_mask = cv2.bitwise_or(ai_mask, cv_mask) if np.count_nonzero(ai_mask) > 0 else cv_mask
+        except Exception as exc:
+            print(f"AI segmentation unavailable, falling back to OpenCV: {exc}")
+            leaf_mask = cv_mask
     else:
         leaf_mask = segment_leaf(normalized, use_grabcut=use_grabcut)
     affected_mask = detect_affected_areas(normalized, leaf_mask, sensitivity=sensitivity)

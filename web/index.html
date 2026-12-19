@@ -668,32 +668,6 @@
         <input type="file" id="galleryInput" accept="image/*" hidden />
       </div>
 
-      <div class="options-bar">
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          <label class="toggle-label">
-            <input type="checkbox" id="aiToggle" checked />
-            <span><strong>AI Leaf Segmentation (U&sup2;-Net)</strong> &mdash; best accuracy for outdoor &amp; textured backgrounds</span>
-          </label>
-          <label class="toggle-label">
-            <input type="checkbox" id="grabcutToggle" />
-            <span>Refine edges with GrabCut (if AI segmentation is off)</span>
-          </label>
-        </div>
-
-        <div style="display:flex; flex-direction:column; gap:4px; min-width:220px;">
-          <label class="toggle-label" for="sensitivityRange" style="justify-content:space-between;">
-            <span>Damage Sensitivity</span>
-            <strong id="sensitivityValue" style="color: var(--leaf-mid);">Normal (0.0)</strong>
-          </label>
-          <input type="range" id="sensitivityRange" min="-1" max="1" step="0.2" value="0" style="accent-color: var(--tomato-red); cursor:pointer;" />
-          <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:var(--text-muted);">
-            <span>Strict</span>
-            <span>Balanced</span>
-            <span>Sensitive</span>
-          </div>
-        </div>
-      </div>
-
       <div class="loading" id="loading">
         <div class="spinner"></div>
         <span>Analyzing tomato leaf &amp; calculating affected area...</span>
@@ -739,6 +713,33 @@
         </div>
 
         <p id="espStatusMsg" style="font-size:0.84rem; color:var(--text-muted); margin-top:12px;"></p>
+      </div>
+
+      <!-- Shared Analysis Settings (CP & ESP32-CAM) -->
+      <div class="options-bar">
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <label class="toggle-label">
+            <input type="checkbox" id="aiToggle" checked />
+            <span><strong>AI Leaf Segmentation (U&sup2;-Net)</strong> &mdash; best accuracy for outdoor &amp; textured backgrounds</span>
+          </label>
+          <label class="toggle-label">
+            <input type="checkbox" id="grabcutToggle" />
+            <span>Refine edges with GrabCut (if AI segmentation is off)</span>
+          </label>
+        </div>
+
+        <div style="display:flex; flex-direction:column; gap:4px; min-width:220px;">
+          <label class="toggle-label" for="sensitivityRange" style="justify-content:space-between;">
+            <span>Damage Sensitivity</span>
+            <strong id="sensitivityValue" style="color: var(--leaf-mid);">Normal (0.0)</strong>
+          </label>
+          <input type="range" id="sensitivityRange" min="-1" max="1" step="0.2" value="0" style="accent-color: var(--tomato-red); cursor:pointer;" />
+          <div style="display:flex; justify-content:space-between; font-size:0.75rem; color:var(--text-muted);">
+            <span>Strict</span>
+            <span>Balanced</span>
+            <span>Sensitive</span>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -1194,7 +1195,15 @@
       espModalMeta.textContent = "Capturing & analyzing tomato leaf...";
       const prevName = lastEspImageName;
       try {
-        const resp = await fetch("/api/esp32-capture", { method: "POST" });
+        const resp = await fetch("/api/esp32-capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ai: aiToggle.checked,
+            grabcut: grabcutToggle.checked,
+            sensitivity: Number(sensitivityRange.value),
+          }),
+        });
         if (!resp.ok) {
           const errData = await resp.json().catch(() => ({}));
           throw new Error(errData.error || `Capture command failed (HTTP ${resp.status}).`);
