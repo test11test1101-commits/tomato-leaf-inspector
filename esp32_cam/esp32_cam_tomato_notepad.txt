@@ -95,7 +95,7 @@ bool initCamera() {
   config.fb_count = 1;
 
   if (psramFound()) {
-    config.frame_size = FRAMESIZE_SVGA;  // 800x600
+    config.frame_size = FRAMESIZE_XGA;   // Allocate PSRAM buffer up to 1024x768 for sharp captures
     config.jpeg_quality = 10;            // Lower number = clearer JPEG
     config.fb_location = CAMERA_FB_IN_PSRAM;
   } else {
@@ -113,6 +113,9 @@ bool initCamera() {
   // Tune OV2640 sensor: reduce horizontal lines/noise (180-deg flip handled in web UI)
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
+    if (psramFound()) {
+      s->set_framesize(s, FRAMESIZE_SVGA);  // Default to fast 800x600 for live preview
+    }
     s->set_vflip(s, 0);
     s->set_hmirror(s, 0);
     s->set_brightness(s, 0);
@@ -258,19 +261,33 @@ void captureAndSend() {
     connectWiFi();
   }
 
+  sensor_t* s = esp_camera_sensor_get();
+  bool switchedToXga = false;
+  if (s && psramFound()) {
+    s->set_framesize(s, FRAMESIZE_XGA);  // 1024x768 sharp capture
+    switchedToXga = true;
+  }
+
   if (USE_FLASH_ON_CAPTURE && !webLedOn) {
     digitalWrite(FLASH_LED_PIN, HIGH);
     delay(250);
   }
 
-  // Flush 1 buffered frame so exposure matches current lighting
-  camera_fb_t* stale = esp_camera_fb_get();
-  if (stale) esp_camera_fb_return(stale);
+  // Flush 2 buffered frames so XGA exposure matches current lighting
+  for (int i = 0; i < 2; i++) {
+    camera_fb_t* stale = esp_camera_fb_get();
+    if (stale) esp_camera_fb_return(stale);
+    delay(60);
+  }
 
   camera_fb_t* fb = esp_camera_fb_get();
 
   if (USE_FLASH_ON_CAPTURE && !webLedOn) {
     digitalWrite(FLASH_LED_PIN, LOW);
+  }
+
+  if (switchedToXga && s) {
+    s->set_framesize(s, FRAMESIZE_SVGA);  // Restore fast 800x600 for live preview
   }
 
   if (!fb) {
